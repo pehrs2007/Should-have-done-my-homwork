@@ -1,0 +1,1761 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Soundcraft Si Expression 1 – Live Lydpult Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Caveat:wght@600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+      user-select: none;
+      overflow-x: hidden;
+    }
+
+    .tape-font {
+      font-family: 'Caveat', cursive;
+      letter-spacing: 0.01em;
+    }
+
+    .mono-font {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Soundcraft Chassis Texture */
+    .console-chassis {
+      background: linear-gradient(180deg, #232a34 0%, #181d24 100%);
+      box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      border: 2px solid #334155;
+    }
+
+    /* Colored Top Processing Blocks */
+    .block-cyan {
+      background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+      border: 1px solid #38bdf8;
+    }
+    .block-green {
+      background: linear-gradient(180deg, #16a34a 0%, #15803d 100%);
+      border: 1px solid #4ade80;
+    }
+    .block-red {
+      background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
+      border: 1px solid #f87171;
+    }
+    .block-orange {
+      background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
+      border: 1px solid #fbbf24;
+    }
+
+    /* Rotary Knob Styling */
+    .rotary-knob {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #334155, #0f172a);
+      border: 2px solid #1e293b;
+      box-shadow: 0 3px 6px rgba(0,0,0,0.6), inset 0 1px 1px rgba(255,255,255,0.2);
+      position: relative;
+      cursor: ns-resize;
+      touch-action: none;
+    }
+    .rotary-knob::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 50%;
+      width: 2.5px;
+      height: 11px;
+      background-color: #f8fafc;
+      transform: translateX(-50%);
+      border-radius: 2px;
+    }
+    .rotary-knob:hover {
+      border-color: #94a3b8;
+    }
+
+    /* Hardware Buttons */
+    .hw-btn {
+      background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+      border: 1.5px solid #475569;
+      box-shadow: 0 2px 3px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.1);
+      color: #cbd5e1;
+      transition: all 0.1s ease;
+    }
+    .hw-btn:active {
+      transform: translateY(1px);
+    }
+
+    /* SEL Button Active (Green) */
+    .btn-sel.active {
+      background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+      border-color: #86efac;
+      color: #052e16;
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.75);
+      font-weight: 800;
+    }
+
+    /* ON Button Active (Soundcraft Amber/Orange) */
+    .btn-on.active {
+      background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+      border-color: #fde68a;
+      color: #451a03;
+      box-shadow: 0 0 14px rgba(245, 158, 11, 0.85);
+      font-weight: 800;
+    }
+
+    /* MIX Button Active */
+    .btn-mix.active {
+      background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+      border-color: #bae6fd;
+      color: #082f49;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.85);
+      font-weight: 800;
+    }
+
+    /* Layer Button Active */
+    .btn-layer.active {
+      background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+      border-color: #6ee7b7;
+      color: #022c22;
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.7);
+      font-weight: 800;
+    }
+
+    /* White Masking Tape */
+    .masking-tape {
+      background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+      color: #0f172a;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.45);
+      border-top: 1px solid #ffffff;
+      border-bottom: 1px solid #cbd5e1;
+    }
+
+    /* Custom Vertical Fader Track & Thumb */
+    .fader-track-container {
+      position: relative;
+      height: 185px;
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+      touch-action: none;
+    }
+
+    .fader-slot {
+      width: 6px;
+      height: 162px;
+      background: #090d14;
+      border-radius: 3px;
+      border: 1px solid #334155;
+      position: relative;
+      transition: box-shadow 0.25s ease, background-color 0.25s ease;
+    }
+
+    /* Soundcraft FaderGlow when MIX is active */
+    .fader-glow-mix .fader-slot {
+      background: #0284c7;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.9);
+      border-color: #7dd3fc;
+    }
+
+    /* Soundcraft FaderGlow when Layer B/C/D is active */
+    .fader-glow-layer .fader-slot {
+      background: #7c3aed;
+      box-shadow: 0 0 10px rgba(167, 139, 250, 0.8);
+      border-color: #c4b5fd;
+    }
+
+    .fader-thumb {
+      position: absolute;
+      left: 50%;
+      transform: translate(-50%, 50%);
+      width: 26px;
+      height: 36px;
+      border-radius: 4px;
+      background: linear-gradient(180deg, #475569 0%, #1e293b 45%, #0f172a 50%, #1e293b 55%, #334155 100%);
+      border: 1px solid #94a3b8;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.85), inset 0 1px 0 rgba(255,255,255,0.3);
+      cursor: grab;
+      z-index: 10;
+      touch-action: none;
+    }
+    .fader-thumb:active {
+      cursor: grabbing;
+      border-color: #f8fafc;
+    }
+    .fader-thumb::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 2px;
+      right: 2px;
+      height: 2.5px;
+      background: #f8fafc;
+      transform: translateY(-50%);
+    }
+
+    /* Master Fader Cap */
+    .fader-thumb-master {
+      background: linear-gradient(180deg, #991b1b 0%, #7f1d1d 45%, #450a0a 50%, #7f1d1d 55%, #991b1b 100%);
+      border-color: #fca5a5;
+    }
+
+    /* LED Meter Segments */
+    .led-dot {
+      width: 7px;
+      height: 4px;
+      border-radius: 1px;
+      background-color: #1e293b;
+      transition: background-color 0.05s linear;
+    }
+    .led-sig.lit { background-color: #22c55e; box-shadow: 0 0 4px #22c55e; }
+    .led-24.lit  { background-color: #22c55e; box-shadow: 0 0 4px #22c55e; }
+    .led-12.lit  { background-color: #84cc16; box-shadow: 0 0 4px #84cc16; }
+    .led-0.lit   { background-color: #f59e0b; box-shadow: 0 0 5px #f59e0b; }
+    .led-pk.lit  { background-color: #ef4444; box-shadow: 0 0 6px #ef4444; }
+
+    /* Mini LCD Display */
+    .si-lcd {
+      background: radial-gradient(circle at center, #132a1c 0%, #09150e 100%);
+      border: 2px solid #334155;
+      box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.9);
+      color: #4ade80;
+    }
+
+    /* Custom Scrollbar for horizontal console on small screens */
+    .console-scroll::-webkit-scrollbar {
+      height: 10px;
+    }
+    .console-scroll::-webkit-scrollbar-track {
+      background: #0f172a;
+      border-radius: 5px;
+    }
+    .console-scroll::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 5px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOP TRAINING TOOLBAR -->
+  <header class="bg-slate-900 border-b border-slate-700/80 px-4 py-3 sticky top-0 z-40 shadow-lg">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-400 font-bold text-lg">
+          🎚️
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-white leading-tight">
+            Soundcraft Si Expression 1 <span class="text-amber-400 font-semibold text-xs sm:text-sm ml-1">Øvelses-simulator</span>
+          </h1>
+          <p class="text-xs text-slate-400">Gymnasiets Julekoncert • Træn lydstyring før de 600 gæster kommer</p>
+        </div>
+      </div>
+
+      <!-- Primary Audio & Scenario Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-play-band" class="px-4 py-2.5 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-950/50 flex items-center gap-2 transition cursor-pointer">
+          <span id="play-icon">▶</span>
+          <span id="play-text">Start Juleband</span>
+        </button>
+
+        <button id="btn-reset-console" class="px-3.5 py-2.5 rounded-xl font-semibold text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 transition cursor-pointer">
+          ↺ Nulstil Pult
+        </button>
+
+        <div class="flex items-center gap-1.5 bg-slate-800/90 p-1 rounded-xl border border-slate-700">
+          <span class="text-xs font-semibold text-slate-400 px-2 hidden md:inline">Øvelser:</span>
+          <select id="scenario-select" class="bg-slate-900 text-slate-100 text-xs sm:text-sm font-medium rounded-lg px-2.5 py-1.5 border border-slate-600 focus:outline-none focus:border-amber-400 cursor-pointer">
+            <option value="free">🎵 Fri øvelse (Mix alle 14 kanaler)</option>
+            <option value="bandchange">🔌 Scenarie 1: Bandskift (Husk Mute!)</option>
+            <option value="feedback">📢 Scenarie 2: Feedback-hyl på Vokal!</option>
+            <option value="trap">⚠️ Scenarie 3: Begynderfælden (MIX + Lag B)</option>
+            <option value="startup">🚀 Scenarie 4: Koncertstart (Klar til første sang)</option>
+            <option value="vocalbalance">🎤 Scenarie 5: Sangen drukner i instrumenter!</option>
+            <option value="muddyvocal">🎛️ Scenarie 6: Mudret vokal (Brug Rød EQ)</option>
+            <option value="clipping">🚨 Scenarie 7: Rød advarsel! Bas & trommer overstyrer</option>
+            <option value="panerror">↔️ Scenarie 8: Lyden mangler i venstre side (PAN)</option>
+          </select>
+        </div>
+
+        <button id="btn-toggle-guide" class="px-3.5 py-2.5 rounded-xl font-semibold text-sm bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition cursor-pointer">
+          📋 Koncert-tjekliste
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- DYNAMIC SCENARIO / WARNING BANNER -->
+  <div id="alert-banner" class="hidden bg-amber-500 text-slate-950 px-4 py-2.5 font-semibold text-sm shadow-md border-b border-amber-600">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span id="alert-icon" class="text-lg">⚠️</span>
+        <span id="alert-text">Advarselstekst vises her</span>
+      </div>
+      <div id="alert-actions" class="flex items-center gap-2"></div>
+    </div>
+  </div>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 flex flex-col lg:flex-row gap-5 items-start">
+
+    <!-- LEFT/CENTER: SOUNDCRAFT SI EXPRESSION 1 CONSOLE -->
+    <div class="w-full lg:flex-1 console-scroll overflow-x-auto pb-2">
+      <div id="console-body" class="console-chassis rounded-2xl p-3 sm:p-5 min-w-[1060px] transition-all">
+
+        <!-- BRANDING HEADER -->
+        <div class="flex items-center justify-between border-b border-slate-700/80 pb-3 mb-4">
+          <div class="flex items-baseline gap-3">
+            <span class="text-xl font-extrabold tracking-tight text-slate-100">Soundcraft<sup class="text-xs font-normal">®</sup></span>
+            <span class="text-lg font-bold tracking-widest text-sky-400 italic">Si EXPRESSION 1</span>
+            <span class="text-xs bg-slate-800 text-slate-300 px-2.5 py-0.5 rounded-full border border-slate-600">14-kanals Digital Live-pult</span>
+          </div>
+          <div id="inspector-tip" class="text-xs text-slate-300 bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-2">
+            <span class="text-amber-400 font-bold">💡 Tip:</span>
+            <span id="inspector-text">Alle 14 kanaler har hvert sit instrument! Træk i faderne eller tryk på ON for at høre forskellen.</span>
+          </div>
+        </div>
+
+        <!-- TOP PROCESSING SECTION (COLORED BLOCKS + LCD) -->
+        <div class="grid grid-cols-12 gap-2.5 mb-3">
+          <!-- BLÅ: IN (Gain + HPF) -->
+          <div class="col-span-2 block-cyan rounded-xl p-2.5 flex flex-col justify-between shadow-md">
+            <div class="flex items-center justify-between border-b border-sky-300/30 pb-1 mb-2">
+              <span class="text-[11px] font-extrabold tracking-wider text-white">IN (BLÅ)</span>
+              <span class="text-[9px] bg-sky-950/60 text-sky-200 px-1.5 py-0.5 rounded font-semibold">Lad stå</span>
+            </div>
+            <div class="flex flex-col items-center gap-1 my-1">
+              <span class="text-[10px] font-bold text-sky-100">GAIN</span>
+              <div class="rotary-knob" id="knob-gain" data-param="gain" data-min="-10" data-max="20" title="Input Gain (dobbeltklik for 0 dB)"></div>
+              <span id="val-gain" class="text-[10px] mono-font font-bold text-white">0 dB</span>
+            </div>
+            <button id="btn-hpf" class="mt-1 w-full py-1 rounded text-[10px] font-extrabold border border-sky-200/60 bg-sky-950/40 text-sky-100 hover:bg-sky-300 hover:text-sky-950 transition cursor-pointer">
+              HPF 100Hz
+            </button>
+          </div>
+
+          <!-- GRØN: GATE & COMP -->
+          <div class="col-span-2 block-green rounded-xl p-2.5 flex flex-col justify-between shadow-md">
+            <div class="flex items-center justify-between border-b border-emerald-300/30 pb-1 mb-2">
+              <span class="text-[11px] font-extrabold tracking-wider text-white">GATE / COMP</span>
+              <span class="text-[9px] bg-emerald-950/60 text-emerald-200 px-1.5 py-0.5 rounded font-semibold">Lad stå</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1 my-auto">
+              <div class="flex flex-col items-center gap-1">
+                <span class="text-[10px] font-bold text-emerald-100">GATE</span>
+                <div class="rotary-knob" id="knob-gate" data-param="gate" data-min="-60" data-max="0"></div>
+                <span id="val-gate" class="text-[9px] mono-font font-bold text-white">-45 dB</span>
+              </div>
+              <div class="flex flex-col items-center gap-1">
+                <span class="text-[10px] font-bold text-emerald-100">COMP</span>
+                <div class="rotary-knob" id="knob-comp" data-param="comp" data-min="0" data-max="100"></div>
+                <span id="val-comp" class="text-[9px] mono-font font-bold text-white">30 %</span>
+              </div>
+            </div>
+            <div class="text-[9px] text-center text-emerald-100/90 mt-1">Støjdæmper & dynamik</div>
+          </div>
+
+          <!-- RØD: 4-BAND EQUALIZER -->
+          <div class="col-span-4 block-red rounded-xl p-2.5 flex flex-col justify-between shadow-md">
+            <div class="flex items-center justify-between border-b border-rose-300/30 pb-1 mb-2">
+              <span class="text-[11px] font-extrabold tracking-wider text-white">EQUALIZER (RØD) • Tonekontrol</span>
+              <button id="btn-eq-reset" class="text-[9px] bg-rose-950/70 hover:bg-rose-950 text-rose-100 px-2 py-0.5 rounded font-bold border border-rose-300/40 cursor-pointer">
+                Nulstil EQ
+              </button>
+            </div>
+            <div class="grid grid-cols-4 gap-1 my-auto">
+              <div class="flex flex-col items-center gap-1">
+                <span class="text-[10px] font-bold text-rose-100" title="Dyb bas">LF (Bas)</span>
+                <div class="rotary-knob" id="knob-lf" data-param="lf" data-min="-12" data-max="12"></div>
+                <span id="val-lf" class="text-[9px] mono-font font-bold text-white">0.0 dB</span>
+              </div>
+              <div class="flex flex-col items-center gap-1">
+                <span class="text-[10px] font-bold text-rose-100" title="Lav mellemtone (mudder)">LMF</span>
+                <div class="rotary-knob" id="knob-lmf" data-param="lmf" data-min="-12" data-max="12"></div>
+                <span id="val-lmf" class="text-[9px] mono-font font-bold text-white">0.0 dB</span>
+              </div>
+              <div class="flex flex-col items-center gap-1">
+                <span class="text-[10px] font-bold text-rose-100" title="Høj mellemtone (tydelig vokal)">HMF</span>
+                <div class="rotary-knob" id="knob-hmf" data-param="hmf" data-min="-12" data-max="12"></div>
+                <span id="val-hmf" class="text-[9px] mono-font font-bold text-white">0.0 dB</span>
+              </div>
+              <div class="flex flex-col items-center gap-1">
+                <span class="text-[10px] font-bold text-rose-100" title="Lys diskant">HF (Disk)</span>
+                <div class="rotary-knob" id="knob-hf" data-param="hf" data-min="-12" data-max="12"></div>
+                <span id="val-hf" class="text-[9px] mono-font font-bold text-white">0.0 dB</span>
+              </div>
+            </div>
+            <div class="text-[9px] text-center text-rose-100/90 mt-1">Træk op/ned på knapperne • Dobbeltklik for 0 dB</div>
+          </div>
+
+          <!-- ORANGE: OUT (PAN) -->
+          <div class="col-span-1 block-orange rounded-xl p-2 flex flex-col justify-between items-center shadow-md">
+            <span class="text-[11px] font-extrabold tracking-wider text-white border-b border-amber-300/30 pb-1 w-full text-center">OUT</span>
+            <div class="flex flex-col items-center gap-1 my-auto">
+              <span class="text-[10px] font-bold text-amber-100">PAN</span>
+              <div class="rotary-knob" id="knob-pan" data-param="pan" data-min="-100" data-max="100"></div>
+              <span id="val-pan" class="text-[10px] mono-font font-bold text-white">C</span>
+            </div>
+            <span class="text-[9px] text-amber-100/90">V / H</span>
+          </div>
+
+          <!-- MINI TOUCHSCREEN & BUS STATUS -->
+          <div class="col-span-3 si-lcd rounded-xl p-2.5 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-[10px] border-b border-emerald-500/30 pb-1">
+              <span id="lcd-bus-mode" class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold">SAL (LR)</span>
+              <span id="lcd-layer" class="font-bold mono-font text-emerald-300">LAG: A (1-14)</span>
+            </div>
+            <div class="my-1">
+              <div class="text-[10px] text-emerald-400/80 uppercase tracking-wider">Valgt kanal (SEL):</div>
+              <div id="lcd-ch-name" class="text-sm font-extrabold text-emerald-200 truncate">CH 1: Vokal 1</div>
+              <div id="lcd-ch-db" class="text-xs mono-font text-emerald-400">Fader: +1.4 dB</div>
+            </div>
+            <div id="mix-status-pill" class="text-[10px] font-semibold text-emerald-300 bg-black/40 px-2 py-1 rounded border border-emerald-500/30 truncate">
+              ✓ Alle MIX er slukket (Du styrer lyden i salen)
+            </div>
+          </div>
+        </div>
+
+        <!-- HORIZONTAL MIX 1-14 BUTTONS ROW -->
+        <div class="bg-slate-900/90 border border-slate-700/80 rounded-xl p-2 mb-3">
+          <div class="flex items-center justify-between mb-1.5 px-1">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-sky-400">MIX 1–14 (Scenemonitorer)</span>
+            <span class="text-[10px] text-slate-400">⚠️ Alle knapper herunder skal være <strong>slukkede</strong> under koncerten</span>
+          </div>
+          <div id="mix-buttons-row" class="grid gap-1.5" style="grid-template-columns: repeat(14, minmax(0, 1fr));"></div>
+        </div>
+
+        <!-- LOWER DECK: 14 CHANNEL STRIPS + LAYER BUTTONS + MASTER FADERS -->
+        <div id="lower-deck" class="flex gap-3 items-stretch transition-all">
+          <!-- 14 Channel Strips -->
+          <div id="channels-grid" class="flex-1 grid gap-1.5" style="grid-template-columns: repeat(14, minmax(0, 1fr));"></div>
+
+          <!-- Right Master & Layer Section -->
+          <div class="w-[175px] bg-slate-900/90 border border-slate-700 rounded-xl p-2 flex gap-2 shrink-0">
+            <!-- Layer A-D Column -->
+            <div class="flex flex-col justify-between items-center w-10 border-r border-slate-700/80 pr-2">
+              <span class="text-[9px] font-extrabold text-slate-400 uppercase">LAG</span>
+              <div class="flex flex-col gap-1.5 w-full my-auto">
+                <button class="hw-btn btn-layer active py-2 rounded text-xs font-extrabold cursor-pointer" data-layer="A" title="Kanal 1-14 (Hovedband)">A</button>
+                <button class="hw-btn btn-layer py-2 rounded text-xs font-extrabold cursor-pointer" data-layer="B" title="Kanal 15-28">B</button>
+                <button class="hw-btn btn-layer py-2 rounded text-xs font-extrabold cursor-pointer" data-layer="C" title="Kanal 29-42">C</button>
+                <button class="hw-btn btn-layer py-2 rounded text-xs font-extrabold cursor-pointer" data-layer="D" title="Kanal 43-56">D</button>
+              </div>
+              <span class="text-[8px] text-slate-400 text-center leading-tight">Tryk A for 1–14</span>
+            </div>
+
+            <!-- Mono & Master LR Faders -->
+            <div class="flex-1 grid grid-cols-2 gap-1.5">
+              <!-- MONO / C -->
+              <div class="flex flex-col items-center justify-between">
+                <span class="text-[9px] font-extrabold text-slate-400">MONO</span>
+                <div class="masking-tape w-full py-1 rounded text-center text-[11px] font-bold tape-font">Sub</div>
+                <div class="fader-track-container" id="track-mono">
+                  <div class="absolute w-3/4 border-t border-slate-500/50 pointer-events-none" style="bottom: 72%;"></div>
+                  <div class="fader-slot"></div>
+                  <div class="fader-thumb" id="thumb-mono" style="bottom: 72%;"></div>
+                </div>
+                <div class="text-[9px] mono-font text-slate-400" id="db-mono">0.0</div>
+              </div>
+
+              <!-- MASTER LR -->
+              <div class="flex flex-col items-center justify-between bg-rose-950/20 rounded-lg border border-rose-500/30 px-0.5">
+                <span class="text-[9px] font-extrabold text-rose-300">LR SAL</span>
+                <div class="masking-tape w-full py-1 rounded text-center text-[11px] font-bold tape-font">Master</div>
+                <div class="fader-track-container" id="track-master">
+                  <div class="absolute w-3/4 border-t border-amber-400/70 pointer-events-none" style="bottom: 72%;"></div>
+                  <div class="fader-slot"></div>
+                  <div class="fader-thumb fader-thumb-master" id="thumb-master" style="bottom: 72%;"></div>
+                </div>
+                <div class="text-[9px] mono-font font-bold text-amber-300" id="db-master">0.0 dB</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT SIDEBAR: CONCERT CHECKLIST -->
+    <aside id="guide-panel" class="w-full lg:w-[340px] bg-slate-900 border border-slate-700/90 rounded-2xl p-4 shadow-xl shrink-0">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-2.5 mb-3">
+        <h2 class="font-extrabold text-sm text-amber-400 uppercase tracking-wide">📋 Koncert-huskeliste</h2>
+        <button id="btn-close-guide" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 cursor-pointer">Skjul</button>
+      </div>
+      <ol class="space-y-3 text-xs text-slate-200 leading-relaxed">
+        <li class="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/80">
+          <strong class="text-amber-300 block mb-0.5">1. Før dørene åbner:</strong>
+          Stil <span class="font-bold text-white">LR SAL (Master)</span> på <span class="mono-font bg-slate-950 px-1 rounded">0 dB</span>, og tjek at <span class="font-bold text-sky-300">ingen MIX-knapper</span> lyser.
+        </li>
+        <li class="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/80">
+          <strong class="text-amber-300 block mb-0.5">2. Ved bandskift (Vigtigt!):</strong>
+          Sluk alle lysende <span class="font-bold text-amber-400">ON</span>-knapper (så de er mørke), <em>før</em> der sættes kabler i eller trækkes ud på scenen.
+        </li>
+        <li class="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/80">
+          <strong class="text-amber-300 block mb-0.5">3. Under sangene:</strong>
+          Hold <span class="font-bold text-white">Vokal 1 & 2</span> tydeligt øverst. Bliver musikken rodet, så træk instrumenterne lidt <em>ned</em>.
+        </li>
+        <li class="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/80">
+          <strong class="text-rose-400 block mb-0.5">4. Hvis det hyler (Feedback):</strong>
+          Træk straks <span class="font-bold text-white">Vokal 1</span>-skyderen 3–5 mm ned, indtil hyletonen stopper.
+        </li>
+        <li class="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/80">
+          <strong class="text-sky-300 block mb-0.5">5. Nødhjælp hvis faderne flytter sig:</strong>
+          Sluk evt. lysende <span class="font-bold">MIX</span>-knapper og tryk på <span class="font-bold text-emerald-300">LAG A</span> til højre for skyderne.
+        </li>
+      </ol>
+    </aside>
+  </main>
+
+  <script>
+    /**
+     * WEB AUDIO ENGINE & CONSOLE STATE
+     */
+    let audioCtx = null;
+    let masterGainNode = null;
+    const channelNodes = {};
+    let sequencerTimer = null;
+    let meterAnimId = null;
+    let stepIndex = 0;
+    let feedbackOsc = null;
+    let feedbackGain = null;
+
+    // All 14 channels on Layer A have distinct, recognizable live instruments
+    const LAYER_A_CHANNELS = [
+      { id: 1,  name: 'Vokal 1',      type: 'vocal1',  defaultFader: 0.76, defaultOn: true, pan: 0 },
+      { id: 2,  name: 'Vokal 2',      type: 'vocal2',  defaultFader: 0.66, defaultOn: true, pan: -0.2 },
+      { id: 3,  name: 'El-Guitar',    type: 'eguitar', defaultFader: 0.64, defaultOn: true, pan: 0.35 },
+      { id: 4,  name: 'Akustisk Gtr', type: 'aguitar', defaultFader: 0.62, defaultOn: true, pan: -0.35 },
+      { id: 5,  name: 'Klaver',       type: 'piano',   defaultFader: 0.66, defaultOn: true, pan: -0.2 },
+      { id: 6,  name: 'Jule-Synth',   type: 'synth',   defaultFader: 0.58, defaultOn: true, pan: 0.25 },
+      { id: 7,  name: 'El-Bas',       type: 'bass',    defaultFader: 0.72, defaultOn: true, pan: 0 },
+      { id: 8,  name: 'Stortromme',   type: 'kick',    defaultFader: 0.74, defaultOn: true, pan: 0 },
+      { id: 9,  name: 'Lilletromme',  type: 'snare',   defaultFader: 0.68, defaultOn: true, pan: 0.1 },
+      { id: 10, name: 'Hi-Hat',       type: 'hihat',   defaultFader: 0.60, defaultOn: true, pan: -0.25 },
+      { id: 11, name: 'Tam/Bækken',   type: 'cymbals', defaultFader: 0.62, defaultOn: true, pan: 0.3 },
+      { id: 12, name: 'Julebjælder',  type: 'bells',   defaultFader: 0.64, defaultOn: true, pan: 0.2 },
+      { id: 13, name: 'Tamburin',     type: 'tamb',    defaultFader: 0.58, defaultOn: true, pan: -0.3 },
+      { id: 14, name: 'Saxofon',      type: 'sax',     defaultFader: 0.66, defaultOn: true, pan: 0.15 }
+    ];
+
+    const state = {
+      isPlaying: false,
+      selectedChannel: 1,
+      activeMix: null,
+      activeLayer: 'A',
+      masterFader: 0.72,
+      monoFader: 0.72,
+      scenario: 'free',
+      feedbackActive: false,
+      channels: LAYER_A_CHANNELS.map(ch => ({
+        ...ch,
+        fader: ch.defaultFader,
+        mixFaders: Array(14).fill(0.5),
+        layerBFader: 0.20,
+        on: ch.defaultOn,
+        gain: 0,
+        hpf: ['vocal1', 'vocal2', 'eguitar', 'aguitar', 'hihat', 'bells', 'tamb'].includes(ch.type),
+        gate: -45,
+        comp: 30,
+        lf: 0,
+        lmf: 0,
+        hmf: 0,
+        hf: 0,
+        pan: ch.pan
+      }))
+    };
+
+    const NOTE_FREQS = {
+      C2: 65.41, D2: 73.42, E2: 82.41, F2: 87.31, G2: 98.00, A2: 110.00, B2: 123.47,
+      C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.00, A3: 220.00, B3: 246.94,
+      C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.00, A4: 440.00, B4: 493.88,
+      C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.00, B5: 987.77
+    };
+
+    const CHORD_PROGRESSION = [
+      ['C3', 'E3', 'G3'],
+      ['C3', 'E3', 'G3'],
+      ['F3', 'A3', 'C4'],
+      ['G3', 'B3', 'D4']
+    ];
+
+    const MELODY_LEAD = [
+      'E5', null, 'E5', null, 'E5', null, null, null, 'E5', null, 'E5', null, 'E5', null, null, null,
+      'E5', null, 'G5', null, 'C5', null, null, 'D5', 'E5', null, null, null, null, null, null, null,
+      'F5', null, 'F5', null, 'F5', null, null, 'F5', 'F5', null, 'E5', null, 'E5', null, 'E5', 'E5',
+      'E5', null, 'D5', null, 'D5', null, 'E5', null, 'D5', null, null, null, 'G5', null, null, null
+    ];
+
+    const MELODY_HARMONY = [
+      'C5', null, 'C5', null, 'C5', null, null, null, 'C5', null, 'C5', null, 'C5', null, null, null,
+      'C5', null, 'E5', null, 'G4', null, null, 'B4', 'C5', null, null, null, null, null, null, null,
+      'A4', null, 'A4', null, 'A4', null, null, 'A4', 'A4', null, 'G4', null, 'G4', null, 'G4', 'G4',
+      'G4', null, 'B4', null, 'B4', null, 'C5', null, 'B4', null, null, null, 'D5', null, null, null
+    ];
+
+    const SAX_RIFF = [
+      null, null, null, null, null, null, 'G4', 'A4', null, null, null, null, null, null, 'G4', 'E4',
+      null, null, null, null, null, null, null, null, null, null, 'C4', 'D4', 'E4', 'G4', 'A4', 'G4',
+      null, null, null, null, null, null, 'A4', 'C5', null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, null, null, null, null, 'G4', 'A4', 'B4', 'D5', 'C5', null
+    ];
+
+    const BASS_LINE = [
+      'C2', null, 'G2', null, 'C2', null, 'G2', null,
+      'C2', null, 'G2', null, 'C2', null, 'E2', null,
+      'F2', null, 'C3', null, 'C2', null, 'G2', null,
+      'G2', null, 'D3', null, 'G2', null, 'B2', null
+    ];
+
+    function getSelectedCh() {
+      return state.channels.find(c => c.id === state.selectedChannel) || state.channels[0];
+    }
+
+    // Convert fader position (0..1) to realistic Soundcraft dB scale (0.72 = 0 dB, 0.52 = -10 dB)
+    function faderToDb(val) {
+      if (val <= 0.015) return -Infinity;
+      if (val >= 0.72) {
+        return ((val - 0.72) / 0.28) * 10;
+      }
+      if (val >= 0.52) {
+        return ((val - 0.72) / 0.20) * 10;
+      }
+      return -10 - ((0.52 - val) / 0.505) * 50;
+    }
+
+    function faderToLinearGain(val) {
+      const db = faderToDb(val);
+      if (db <= -58) return 0;
+      return Math.pow(10, db / 20);
+    }
+
+    function formatDb(val) {
+      const db = faderToDb(val);
+      if (!Number.isFinite(db) || db <= -58) return '-∞';
+      const sign = db > 0.05 ? '+' : '';
+      return `${sign}${db.toFixed(1)}`;
+    }
+
+    function initAudioEngine() {
+      if (audioCtx) return;
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioContextClass();
+
+      masterGainNode = audioCtx.createGain();
+      masterGainNode.gain.value = faderToLinearGain(state.masterFader) * 0.65;
+      masterGainNode.connect(audioCtx.destination);
+
+      state.channels.forEach(ch => {
+        const inputGain = audioCtx.createGain();
+        inputGain.gain.value = Math.pow(10, ch.gain / 20);
+
+        const hpf = audioCtx.createBiquadFilter();
+        hpf.type = 'highpass';
+        hpf.frequency.value = ch.hpf ? 100 : 20;
+
+        const eqLow = audioCtx.createBiquadFilter();
+        eqLow.type = 'lowshelf';
+        eqLow.frequency.value = 120;
+        eqLow.gain.value = ch.lf;
+
+        const eqLowMid = audioCtx.createBiquadFilter();
+        eqLowMid.type = 'peaking';
+        eqLowMid.frequency.value = 450;
+        eqLowMid.Q.value = 1.2;
+        eqLowMid.gain.value = ch.lmf;
+
+        const eqHighMid = audioCtx.createBiquadFilter();
+        eqHighMid.type = 'peaking';
+        eqHighMid.frequency.value = 2800;
+        eqHighMid.Q.value = 1.2;
+        eqHighMid.gain.value = ch.hmf;
+
+        const eqHigh = audioCtx.createBiquadFilter();
+        eqHigh.type = 'highshelf';
+        eqHigh.frequency.value = 8500;
+        eqHigh.gain.value = ch.hf;
+
+        const panner = audioCtx.createStereoPanner();
+        panner.pan.value = ch.pan;
+
+        const faderGain = audioCtx.createGain();
+        faderGain.gain.value = ch.on ? faderToLinearGain(ch.fader) : 0;
+
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        const meterData = new Uint8Array(analyser.frequencyBinCount);
+
+        inputGain.connect(hpf);
+        hpf.connect(eqLow);
+        eqLow.connect(eqLowMid);
+        eqLowMid.connect(eqHighMid);
+        eqHighMid.connect(eqHigh);
+        eqHigh.connect(panner);
+        panner.connect(faderGain);
+        faderGain.connect(analyser);
+        analyser.connect(masterGainNode);
+
+        channelNodes[ch.id] = {
+          inputGain,
+          hpf,
+          eqLow,
+          eqLowMid,
+          eqHighMid,
+          eqHigh,
+          panner,
+          faderGain,
+          analyser,
+          meterData
+        };
+      });
+    }
+
+    function syncAudioNodes() {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      masterGainNode.gain.setTargetAtTime(faderToLinearGain(state.masterFader) * 0.65, now, 0.02);
+
+      state.channels.forEach(ch => {
+        const n = channelNodes[ch.id];
+        if (!n) return;
+        n.inputGain.gain.setTargetAtTime(Math.pow(10, ch.gain / 20), now, 0.02);
+        n.hpf.frequency.setTargetAtTime(ch.hpf ? 100 : 20, now, 0.02);
+        n.eqLow.gain.setTargetAtTime(ch.lf, now, 0.02);
+        n.eqLowMid.gain.setTargetAtTime(ch.lmf, now, 0.02);
+        n.eqHighMid.gain.setTargetAtTime(ch.hmf, now, 0.02);
+        n.eqHigh.gain.setTargetAtTime(ch.hf, now, 0.02);
+        n.panner.pan.setTargetAtTime(ch.pan, now, 0.02);
+
+        const targetGain = ch.on ? faderToLinearGain(ch.fader) : 0;
+        n.faderGain.gain.setTargetAtTime(targetGain, now, 0.015);
+      });
+
+      if (feedbackGain) {
+        const ch1 = state.channels[0];
+        const fbLevel = (state.feedbackActive && ch1.on && ch1.fader > 0.62)
+          ? (ch1.fader - 0.62) * 1.15
+          : 0;
+        feedbackGain.gain.setTargetAtTime(fbLevel, now, 0.03);
+      }
+    }
+
+    // Play a single 16th-note step across all 14 instruments
+    function triggerBandStep(step) {
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const now = audioCtx.currentTime;
+      const step64 = step % 64;
+      const step32 = step % 32;
+      const step16 = step % 16;
+      const barIndex = Math.floor(step64 / 16);
+      const chord = CHORD_PROGRESSION[barIndex];
+
+      // Helper for filtered noise bursts (snare, hihat, cymbals, tambourine)
+      const playNoiseBurst = (chId, duration, filterType, freq, qVal, peakGain) => {
+        const node = channelNodes[chId];
+        if (!node) return;
+        const bufferSize = Math.max(1, Math.floor(audioCtx.sampleRate * duration));
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = filterType;
+        filter.frequency.value = freq;
+        if (qVal) filter.Q.value = qVal;
+
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(peakGain, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.95);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(node.inputGain);
+        noise.start(now);
+      };
+
+      // CH 1: Vokal 1 (Lead Melody)
+      const leadNote = MELODY_LEAD[step64];
+      const leadFreq = leadNote ? NOTE_FREQS[leadNote] : null;
+      if (Number.isFinite(leadFreq) && channelNodes[1]) {
+        const osc1 = audioCtx.createOscillator();
+        const osc2 = audioCtx.createOscillator();
+        const formant = audioCtx.createBiquadFilter();
+        const gain = audioCtx.createGain();
+
+        osc1.type = 'sawtooth';
+        osc2.type = 'triangle';
+        osc1.frequency.setValueAtTime(leadFreq, now);
+        osc2.frequency.setValueAtTime(leadFreq * 1.004, now);
+
+        formant.type = 'bandpass';
+        formant.frequency.value = 1550;
+        formant.Q.value = 1.1;
+
+        gain.gain.setValueAtTime(0.005, now);
+        gain.gain.linearRampToValueAtTime(0.42, now + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+        osc1.connect(formant);
+        osc2.connect(formant);
+        formant.connect(gain);
+        gain.connect(channelNodes[1].inputGain);
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + 0.36);
+        osc2.stop(now + 0.36);
+      }
+
+      // CH 2: Vokal 2 (Kor / Harmony)
+      const harmNote = MELODY_HARMONY[step64];
+      const harmFreq = harmNote ? NOTE_FREQS[harmNote] : null;
+      if (Number.isFinite(harmFreq) && channelNodes[2]) {
+        const osc = audioCtx.createOscillator();
+        const formant = audioCtx.createBiquadFilter();
+        const gain = audioCtx.createGain();
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(harmFreq, now);
+        formant.type = 'lowpass';
+        formant.frequency.value = 1400;
+
+        gain.gain.setValueAtTime(0.005, now);
+        gain.gain.linearRampToValueAtTime(0.28, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+        osc.connect(formant);
+        formant.connect(gain);
+        gain.connect(channelNodes[2].inputGain);
+        osc.start(now);
+        osc.stop(now + 0.36);
+      }
+
+      // CH 3: El-Guitar (Off-beat crunchy chords on beats 2 & 4)
+      if ((step16 % 4 === 2) && channelNodes[3]) {
+        chord.forEach(note => {
+          const f = NOTE_FREQS[note];
+          if (!Number.isFinite(f)) return;
+          const osc = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          const gain = audioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(f * 2, now);
+          filter.type = 'bandpass';
+          filter.frequency.value = 1800;
+          filter.Q.value = 1.4;
+          gain.gain.setValueAtTime(0.11, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(channelNodes[3].inputGain);
+          osc.start(now);
+          osc.stop(now + 0.24);
+        });
+      }
+
+      // CH 4: Akustisk Guitar (8th-note arpeggio plucks)
+      if ((step16 % 2 === 0) && channelNodes[4]) {
+        const arpNote = chord[(step16 / 2) % chord.length];
+        const f = NOTE_FREQS[arpNote];
+        if (Number.isFinite(f)) {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(f * 2, now);
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+          osc.connect(gain);
+          gain.connect(channelNodes[4].inputGain);
+          osc.start(now);
+          osc.stop(now + 0.21);
+        }
+      }
+
+      // CH 5: Klaver (Quarter-note rich chords)
+      if ((step16 % 4 === 0) && channelNodes[5]) {
+        chord.forEach(note => {
+          const f = NOTE_FREQS[note];
+          if (!Number.isFinite(f)) return;
+          const osc = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          const gain = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(f, now);
+          filter.type = 'lowpass';
+          filter.frequency.value = 1600;
+          gain.gain.setValueAtTime(0.15, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(channelNodes[5].inputGain);
+          osc.start(now);
+          osc.stop(now + 0.44);
+        });
+      }
+
+      // CH 6: Jule-Synth (Warm sustained pad on bar start)
+      if ((step16 === 0) && channelNodes[6]) {
+        chord.forEach(note => {
+          const f = NOTE_FREQS[note];
+          if (!Number.isFinite(f)) return;
+          const osc = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f * 2, now);
+          filter.type = 'lowpass';
+          filter.frequency.value = 1200;
+          gain.gain.setValueAtTime(0.01, now);
+          gain.gain.linearRampToValueAtTime(0.10, now + 0.15);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 1.65);
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(channelNodes[6].inputGain);
+          osc.start(now);
+          osc.stop(now + 1.70);
+        });
+      }
+
+      // CH 7: El-Bas
+      const bassNote = BASS_LINE[step32];
+      const bassFreq = bassNote ? NOTE_FREQS[bassNote] : null;
+      if (Number.isFinite(bassFreq) && channelNodes[7]) {
+        const osc = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(bassFreq, now);
+        filter.type = 'lowpass';
+        filter.frequency.value = 340;
+        gain.gain.setValueAtTime(0.38, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(channelNodes[7].inputGain);
+        osc.start(now);
+        osc.stop(now + 0.26);
+      }
+
+      // CH 8: Stortromme (Kick on beats 1 and 3)
+      if ((step16 % 8 === 0) && channelNodes[8]) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(135, now);
+        osc.frequency.exponentialRampToValueAtTime(42, now + 0.13);
+        gain.gain.setValueAtTime(0.65, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc.connect(gain);
+        gain.connect(channelNodes[8].inputGain);
+        osc.start(now);
+        osc.stop(now + 0.24);
+      }
+
+      // CH 9: Lilletromme (Snare on beats 2 and 4)
+      if ((step16 % 8 === 4) && channelNodes[9]) {
+        playNoiseBurst(9, 0.17, 'bandpass', 1900, 0.9, 0.36);
+        const body = audioCtx.createOscillator();
+        const bGain = audioCtx.createGain();
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(185, now);
+        body.frequency.exponentialRampToValueAtTime(85, now + 0.09);
+        bGain.gain.setValueAtTime(0.24, now);
+        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        body.connect(bGain);
+        bGain.connect(channelNodes[9].inputGain);
+        body.start(now);
+        body.stop(now + 0.12);
+      }
+
+      // CH 10: Hi-Hat (8th-note groove)
+      if ((step16 % 2 === 0) && channelNodes[10]) {
+        const isOpen = step16 === 14;
+        playNoiseBurst(10, isOpen ? 0.18 : 0.055, 'highpass', 7200, 0.7, isOpen ? 0.18 : 0.14);
+      }
+
+      // CH 11: Tam / Bækken (Crash on bar 1 + tom fill at end of 4th bar)
+      if (channelNodes[11]) {
+        if (step64 === 0) {
+          playNoiseBurst(11, 0.75, 'highpass', 4800, 0.5, 0.24);
+        } else if (step64 >= 60) {
+          const tomPitch = 160 - (step64 - 60) * 20;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(tomPitch, now);
+          osc.frequency.exponentialRampToValueAtTime(tomPitch * 0.55, now + 0.14);
+          gain.gain.setValueAtTime(0.32, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+          osc.connect(gain);
+          gain.connect(channelNodes[11].inputGain);
+          osc.start(now);
+          osc.stop(now + 0.18);
+        }
+      }
+
+      // CH 12: Julebjælder (Sleigh bells on every beat!)
+      if ((step16 % 4 === 0) && channelNodes[12]) {
+        playNoiseBurst(12, 0.14, 'bandpass', 6200, 3.5, 0.24);
+        [2637, 3520, 4698].forEach(freq => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.06, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+          osc.connect(gain);
+          gain.connect(channelNodes[12].inputGain);
+          osc.start(now);
+          osc.stop(now + 0.15);
+        });
+      }
+
+      // CH 13: Tamburin (16th shake + accent on 2 & 4)
+      if ((step16 % 2 === 1 || step16 % 8 === 4) && channelNodes[13]) {
+        const accent = step16 % 8 === 4;
+        playNoiseBurst(13, accent ? 0.13 : 0.05, 'bandpass', 5400, 2.2, accent ? 0.22 : 0.09);
+      }
+
+      // CH 14: Saxofon (Brass response phrases)
+      const saxNote = SAX_RIFF[step64];
+      const saxFreq = saxNote ? NOTE_FREQS[saxNote] : null;
+      if (Number.isFinite(saxFreq) && channelNodes[14]) {
+        const osc = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(saxFreq, now);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(800, now);
+        filter.frequency.linearRampToValueAtTime(2400, now + 0.05);
+        gain.gain.setValueAtTime(0.01, now);
+        gain.gain.linearRampToValueAtTime(0.28, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(channelNodes[14].inputGain);
+        osc.start(now);
+        osc.stop(now + 0.26);
+      }
+    }
+
+    // Real-time LED Meter Loop
+    function updateLedMeters() {
+      if (audioCtx && state.isPlaying) {
+        state.channels.forEach(ch => {
+          const n = channelNodes[ch.id];
+          if (!n) return;
+          n.analyser.getByteTimeDomainData(n.meterData);
+          let peak = 0;
+          for (let i = 0; i < n.meterData.length; i++) {
+            const v = Math.abs((n.meterData[i] - 128) / 128);
+            if (v > peak) peak = v;
+          }
+          const boosted = Math.min(1, peak * 3.8);
+          const strip = document.getElementById(`strip-${ch.id}`);
+          if (!strip) return;
+          const dots = strip.querySelectorAll('.led-dot');
+          // Order in DOM: PK, 0, -12, -24, SIG
+          const thresholds = [0.75, 0.45, 0.22, 0.08, 0.015];
+          dots.forEach((dot, idx) => {
+            if (ch.on && boosted >= thresholds[idx]) {
+              dot.classList.add('lit');
+            } else {
+              dot.classList.remove('lit');
+            }
+          });
+        });
+      } else {
+        document.querySelectorAll('.led-dot').forEach(dot => dot.classList.remove('lit'));
+      }
+      meterAnimId = requestAnimationFrame(updateLedMeters);
+    }
+
+    function togglePlayback() {
+      initAudioEngine();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+
+      const btn = document.getElementById('btn-play-band');
+      const icon = document.getElementById('play-icon');
+      const text = document.getElementById('play-text');
+
+      if (!state.isPlaying) {
+        state.isPlaying = true;
+        stepIndex = 0;
+        syncAudioNodes();
+        triggerBandStep(stepIndex++);
+        sequencerTimer = setInterval(() => {
+          triggerBandStep(stepIndex++);
+        }, 125); // 120 BPM 16th notes
+
+        btn.classList.remove('bg-emerald-600', 'hover:bg-emerald-500');
+        btn.classList.add('bg-rose-600', 'hover:bg-rose-500');
+        icon.textContent = '⏹';
+        text.textContent = 'Stop Juleband';
+      } else {
+        state.isPlaying = false;
+        clearInterval(sequencerTimer);
+        sequencerTimer = null;
+
+        btn.classList.remove('bg-rose-600', 'hover:bg-rose-500');
+        btn.classList.add('bg-emerald-600', 'hover:bg-emerald-500');
+        icon.textContent = '▶';
+        text.textContent = 'Start Juleband';
+      }
+    }
+
+    // Cable pop sound for Scenario 1
+    function playCablePop() {
+      initAudioEngine();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(50, now);
+      osc.frequency.linearRampToValueAtTime(110, now + 0.15);
+      gain.gain.setValueAtTime(0.65, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.connect(gain);
+      gain.connect(masterGainNode);
+      osc.start(now);
+      osc.stop(now + 0.38);
+    }
+
+    // Feedback squeal for Scenario 2
+    function setFeedbackActive(active) {
+      state.feedbackActive = active;
+      if (active) {
+        initAudioEngine();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        if (!feedbackOsc) {
+          feedbackOsc = audioCtx.createOscillator();
+          feedbackGain = audioCtx.createGain();
+          feedbackOsc.type = 'sine';
+          feedbackOsc.frequency.value = 2640;
+          feedbackGain.gain.value = 0;
+          feedbackOsc.connect(feedbackGain);
+          feedbackGain.connect(masterGainNode);
+          feedbackOsc.start();
+        }
+        syncAudioNodes();
+      } else if (feedbackGain && audioCtx) {
+        feedbackGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.03);
+      }
+    }
+
+    /**
+     * FADER DRAG & KNOB INTERACTION HELPERS
+     */
+    function attachFaderDrag(trackEl, thumbEl, onChange) {
+      if (!trackEl || !thumbEl) return;
+      let dragging = false;
+
+      const updateFromClientY = (clientY) => {
+        const rect = trackEl.getBoundingClientRect();
+        const pad = 12;
+        const usableHeight = Math.max(1, rect.height - pad * 2);
+        const relY = Math.min(usableHeight, Math.max(0, clientY - rect.top - pad));
+        const normalized = 1 - (relY / usableHeight);
+        onChange(Math.min(1, Math.max(0, normalized)));
+      };
+
+      trackEl.addEventListener('mousedown', (e) => {
+        dragging = true;
+        updateFromClientY(e.clientY);
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!dragging) return;
+        updateFromClientY(e.clientY);
+      });
+
+      window.addEventListener('mouseup', () => {
+        dragging = false;
+      });
+
+      trackEl.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) {
+          dragging = true;
+          updateFromClientY(e.touches[0].clientY);
+        }
+      }, { passive: true });
+
+      window.addEventListener('touchmove', (e) => {
+        if (!dragging || e.touches.length === 0) return;
+        updateFromClientY(e.touches[0].clientY);
+      }, { passive: true });
+
+      window.addEventListener('touchend', () => {
+        dragging = false;
+      });
+    }
+
+    /**
+     * BUILD & RENDER CONSOLE UI
+     */
+    function buildConsoleDOM() {
+      const mixRow = document.getElementById('mix-buttons-row');
+      const chGrid = document.getElementById('channels-grid');
+      mixRow.innerHTML = '';
+      chGrid.innerHTML = '';
+
+      // 1. Build MIX 1..14 buttons
+      for (let i = 1; i <= 14; i++) {
+        const btn = document.createElement('button');
+        btn.className = 'hw-btn btn-mix py-1.5 rounded text-[10px] font-extrabold tracking-tight cursor-pointer';
+        btn.dataset.mix = i;
+        btn.textContent = `MIX ${i}`;
+        btn.title = `Scenemonitor ${i} (Skal være slukket under koncerten!)`;
+        btn.addEventListener('click', () => {
+          state.activeMix = (state.activeMix === i) ? null : i;
+          renderConsoleState();
+          checkScenarioProgress();
+        });
+        mixRow.appendChild(btn);
+      }
+
+      // 2. Build 14 Channel Strips
+      state.channels.forEach(ch => {
+        const strip = document.createElement('div');
+        strip.id = `strip-${ch.id}`;
+        strip.className = 'bg-slate-900/85 border border-slate-700/80 rounded-xl p-1.5 flex flex-col items-center justify-between gap-1.5 transition-colors';
+
+        strip.innerHTML = `
+          <div class="w-full flex items-center justify-between px-0.5">
+            <span id="ch-num-${ch.id}" class="text-[10px] font-extrabold mono-font text-slate-400">${ch.id}</span>
+            <div class="flex flex-col gap-0.5 items-end" title="Niveau-indikator">
+              <div class="led-dot led-pk"></div>
+              <div class="led-dot led-0"></div>
+              <div class="led-dot led-12"></div>
+              <div class="led-dot led-24"></div>
+              <div class="led-dot led-sig"></div>
+            </div>
+          </div>
+
+          <button data-sel="${ch.id}" class="hw-btn btn-sel w-full py-1 rounded text-[10px] font-bold tracking-wider cursor-pointer" title="Vælg kanal ${ch.id} til EQ og PAN">
+            SEL
+          </button>
+
+          <button data-on="${ch.id}" class="hw-btn btn-on w-full py-1.5 rounded text-[10px] font-extrabold tracking-wider cursor-pointer" title="Tænd/Mute kanal ${ch.id} (Lyser = Lyd)">
+            ON
+          </button>
+
+          <div id="tape-${ch.id}" class="masking-tape w-full py-1 px-0.5 rounded text-center text-[11px] font-bold tape-font truncate" title="${ch.name}">
+            ${ch.name}
+          </div>
+
+          <div class="fader-track-container" id="track-${ch.id}">
+            <div class="absolute w-3/4 border-t border-amber-400/50 pointer-events-none" style="bottom: 72%;" title="0 dB"></div>
+            <div class="absolute w-1/2 border-t border-slate-500/40 pointer-events-none" style="bottom: 52%;" title="-10 dB"></div>
+            <div class="fader-slot"></div>
+            <div class="fader-thumb" id="thumb-${ch.id}" style="bottom: ${ch.fader * 100}%;"></div>
+          </div>
+
+          <div id="db-${ch.id}" class="text-[9px] mono-font text-slate-300 font-semibold">
+            ${formatDb(ch.fader)}
+          </div>
+        `;
+
+        chGrid.appendChild(strip);
+
+        // SEL click
+        strip.querySelector(`[data-sel="${ch.id}"]`).addEventListener('click', () => {
+          state.selectedChannel = ch.id;
+          renderConsoleState();
+          checkScenarioProgress();
+        });
+
+        // ON click
+        strip.querySelector(`[data-on="${ch.id}"]`).addEventListener('click', () => {
+          ch.on = !ch.on;
+          syncAudioNodes();
+          renderConsoleState();
+          checkScenarioProgress();
+        });
+
+        // Fader drag
+        attachFaderDrag(
+          document.getElementById(`track-${ch.id}`),
+          document.getElementById(`thumb-${ch.id}`),
+          (newVal) => {
+            if (state.activeMix !== null) {
+              ch.mixFaders[state.activeMix - 1] = newVal;
+            } else if (state.activeLayer !== 'A') {
+              ch.layerBFader = newVal;
+            } else {
+              ch.fader = newVal;
+            }
+            syncAudioNodes();
+            renderConsoleState();
+            checkScenarioProgress();
+          }
+        );
+      });
+
+      // 3. Attach Master & Mono Fader Drags
+      attachFaderDrag(
+        document.getElementById('track-master'),
+        document.getElementById('thumb-master'),
+        (newVal) => {
+          state.masterFader = newVal;
+          syncAudioNodes();
+          renderConsoleState();
+          checkScenarioProgress();
+        }
+      );
+
+      attachFaderDrag(
+        document.getElementById('track-mono'),
+        document.getElementById('thumb-mono'),
+        (newVal) => {
+          state.monoFader = newVal;
+          renderConsoleState();
+        }
+      );
+
+      // 4. Attach Layer A-D Buttons
+      document.querySelectorAll('.btn-layer').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeLayer = btn.dataset.layer;
+          renderConsoleState();
+          checkScenarioProgress();
+        });
+      });
+
+      // 5. Attach Rotary Knobs (Drag up/down + Double-click reset)
+      document.querySelectorAll('.rotary-knob').forEach(knob => {
+        const param = knob.dataset.param;
+        const min = parseFloat(knob.dataset.min);
+        const max = parseFloat(knob.dataset.max);
+        let dragging = false;
+        let startY = 0;
+        let startVal = 0;
+
+        const getCurrentKnobVal = () => {
+          const ch = getSelectedCh();
+          if (param === 'pan') return ch.pan * 100;
+          return ch[param];
+        };
+
+        knob.addEventListener('mousedown', (e) => {
+          dragging = true;
+          startY = e.clientY;
+          startVal = getCurrentKnobVal();
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (!dragging) return;
+          const deltaY = startY - e.clientY;
+          const range = max - min;
+          const raw = startVal + (deltaY / 110) * range;
+          const clamped = Math.min(max, Math.max(min, raw));
+          const ch = getSelectedCh();
+          if (param === 'pan') {
+            ch.pan = clamped / 100;
+          } else {
+            ch[param] = clamped;
+          }
+          syncAudioNodes();
+          renderConsoleState();
+          checkScenarioProgress();
+        });
+
+        window.addEventListener('mouseup', () => {
+          dragging = false;
+        });
+
+        knob.addEventListener('dblclick', () => {
+          const ch = getSelectedCh();
+          if (param === 'pan') ch.pan = 0;
+          else if (param === 'gate') ch.gate = -45;
+          else if (param === 'comp') ch.comp = 30;
+          else ch[param] = 0;
+          syncAudioNodes();
+          renderConsoleState();
+          checkScenarioProgress();
+        });
+      });
+    }
+
+    function renderConsoleState() {
+      // Update MIX 1-14 buttons
+      document.querySelectorAll('.btn-mix').forEach(btn => {
+        const mixNum = parseInt(btn.dataset.mix, 10);
+        btn.classList.toggle('active', state.activeMix === mixNum);
+      });
+
+      // Update Layer buttons
+      document.querySelectorAll('.btn-layer').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.layer === state.activeLayer);
+      });
+
+      // FaderGlow visual feedback
+      const lowerDeck = document.getElementById('lower-deck');
+      lowerDeck.classList.remove('fader-glow-mix', 'fader-glow-layer');
+      if (state.activeMix !== null) {
+        lowerDeck.classList.add('fader-glow-mix');
+      } else if (state.activeLayer !== 'A') {
+        lowerDeck.classList.add('fader-glow-layer');
+      }
+
+      // Update LCD display
+      const selCh = getSelectedCh();
+      const lcdBus = document.getElementById('lcd-bus-mode');
+      const lcdLayer = document.getElementById('lcd-layer');
+      const lcdName = document.getElementById('lcd-ch-name');
+      const lcdDb = document.getElementById('lcd-ch-db');
+      const mixPill = document.getElementById('mix-status-pill');
+
+      if (state.activeMix !== null) {
+        lcdBus.textContent = `MIX ${state.activeMix} (SCENE)`;
+        lcdBus.className = 'px-1.5 py-0.2 rounded bg-sky-500/30 text-sky-300 font-bold';
+        mixPill.textContent = `⚠️ MIX ${state.activeMix} lyser! Du styrer scenelyden – ikke salen!`;
+        mixPill.className = 'text-[10px] font-bold text-sky-200 bg-sky-950/90 px-2 py-1 rounded border border-sky-400 truncate';
+      } else {
+        lcdBus.textContent = 'SAL (LR)';
+        lcdBus.className = 'px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold';
+        mixPill.textContent = '✓ Alle MIX er slukket (Du styrer lyden i salen)';
+        mixPill.className = 'text-[10px] font-semibold text-emerald-300 bg-black/40 px-2 py-1 rounded border border-emerald-500/30 truncate';
+      }
+
+      const layerRanges = { A: '1-14', B: '15-28', C: '29-42', D: '43-56' };
+      lcdLayer.textContent = `LAG: ${state.activeLayer} (${layerRanges[state.activeLayer]})`;
+      lcdName.textContent = `CH ${selCh.id}: ${selCh.name}`;
+      lcdDb.textContent = `Fader: ${formatDb(selCh.fader)} dB`;
+
+      // Update all 14 channel strips
+      state.channels.forEach(ch => {
+        const strip = document.getElementById(`strip-${ch.id}`);
+        const numEl = document.getElementById(`ch-num-${ch.id}`);
+        const selBtn = strip.querySelector(`[data-sel="${ch.id}"]`);
+        const onBtn = strip.querySelector(`[data-on="${ch.id}"]`);
+        const tapeEl = document.getElementById(`tape-${ch.id}`);
+        const thumbEl = document.getElementById(`thumb-${ch.id}`);
+        const dbEl = document.getElementById(`db-${ch.id}`);
+
+        const isSel = ch.id === state.selectedChannel;
+        selBtn.classList.toggle('active', isSel);
+        onBtn.classList.toggle('active', ch.on);
+        strip.classList.toggle('border-emerald-400/70', isSel);
+
+        const layerOffset = { A: 0, B: 14, C: 28, D: 42 }[state.activeLayer];
+        numEl.textContent = ch.id + layerOffset;
+
+        if (state.activeLayer === 'A') {
+          tapeEl.textContent = ch.name;
+        } else {
+          tapeEl.textContent = `CH ${ch.id + layerOffset} (Tom)`;
+        }
+
+        let shownFader = ch.fader;
+        if (state.activeMix !== null) {
+          shownFader = ch.mixFaders[state.activeMix - 1];
+        } else if (state.activeLayer !== 'A') {
+          shownFader = ch.layerBFader;
+        }
+
+        thumbEl.style.bottom = `${shownFader * 100}%`;
+        dbEl.textContent = formatDb(shownFader);
+      });
+
+      // Update Master & Mono faders
+      document.getElementById('thumb-master').style.bottom = `${state.masterFader * 100}%`;
+      document.getElementById('db-master').textContent = `${formatDb(state.masterFader)} dB`;
+      document.getElementById('thumb-mono').style.bottom = `${state.monoFader * 100}%`;
+      document.getElementById('db-mono').textContent = formatDb(state.monoFader);
+
+      // Update Top Colored Section Knobs for selected channel
+      const setKnobAngle = (id, val, min, max) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const pct = (val - min) / (max - min);
+        const deg = -135 + pct * 270;
+        el.style.transform = `rotate(${deg}deg)`;
+      };
+
+      setKnobAngle('knob-gain', selCh.gain, -10, 20);
+      document.getElementById('val-gain').textContent = `${selCh.gain > 0 ? '+' : ''}${selCh.gain.toFixed(0)} dB`;
+
+      const hpfBtn = document.getElementById('btn-hpf');
+      if (selCh.hpf) {
+        hpfBtn.classList.add('bg-sky-200', 'text-sky-950');
+        hpfBtn.classList.remove('bg-sky-950/40', 'text-sky-100');
+      } else {
+        hpfBtn.classList.remove('bg-sky-200', 'text-sky-950');
+        hpfBtn.classList.add('bg-sky-950/40', 'text-sky-100');
+      }
+
+      setKnobAngle('knob-gate', selCh.gate, -60, 0);
+      document.getElementById('val-gate').textContent = `${selCh.gate.toFixed(0)} dB`;
+
+      setKnobAngle('knob-comp', selCh.comp, 0, 100);
+      document.getElementById('val-comp').textContent = `${selCh.comp.toFixed(0)} %`;
+
+      setKnobAngle('knob-lf', selCh.lf, -12, 12);
+      document.getElementById('val-lf').textContent = `${selCh.lf > 0 ? '+' : ''}${selCh.lf.toFixed(1)} dB`;
+
+      setKnobAngle('knob-lmf', selCh.lmf, -12, 12);
+      document.getElementById('val-lmf').textContent = `${selCh.lmf > 0 ? '+' : ''}${selCh.lmf.toFixed(1)} dB`;
+
+      setKnobAngle('knob-hmf', selCh.hmf, -12, 12);
+      document.getElementById('val-hmf').textContent = `${selCh.hmf > 0 ? '+' : ''}${selCh.hmf.toFixed(1)} dB`;
+
+      setKnobAngle('knob-hf', selCh.hf, -12, 12);
+      document.getElementById('val-hf').textContent = `${selCh.hf > 0 ? '+' : ''}${selCh.hf.toFixed(1)} dB`;
+
+      setKnobAngle('knob-pan', selCh.pan * 100, -100, 100);
+      const panVal = Math.round(selCh.pan * 100);
+      document.getElementById('val-pan').textContent =
+        Math.abs(panVal) <= 3 ? 'C' : (panVal < 0 ? `V ${Math.abs(panVal)}` : `H ${panVal}`);
+    }
+
+    /**
+     * TRAINING SCENARIOS
+     */
+    function applyScenario(scenarioKey) {
+      state.scenario = scenarioKey;
+      const banner = document.getElementById('alert-banner');
+      const alertIcon = document.getElementById('alert-icon');
+      const alertText = document.getElementById('alert-text');
+      const alertActions = document.getElementById('alert-actions');
+      alertActions.innerHTML = '';
+      setFeedbackActive(false);
+
+      // Restore clean baseline before applying scenario-specific faults
+      state.activeMix = null;
+      state.activeLayer = 'A';
+      state.selectedChannel = 1;
+      state.masterFader = 0.72;
+      state.channels.forEach((ch, idx) => {
+        ch.fader = LAYER_A_CHANNELS[idx].defaultFader;
+        ch.on = LAYER_A_CHANNELS[idx].defaultOn;
+        ch.gain = 0;
+        ch.lf = 0;
+        ch.lmf = 0;
+        ch.hmf = 0;
+        ch.hf = 0;
+        ch.pan = LAYER_A_CHANNELS[idx].pan;
+      });
+
+      if (scenarioKey === 'free') {
+        banner.classList.add('hidden');
+        syncAudioNodes();
+        renderConsoleState();
+        return;
+      }
+
+      banner.classList.remove('hidden', 'bg-emerald-500');
+      banner.classList.add('bg-amber-500');
+
+      if (scenarioKey === 'bandchange') {
+        alertIcon.textContent = '🔌';
+        alertText.textContent = 'SCENARIE 1 (BANDSKIFT): Bandet er færdigt og vil nu trække kabler ud! Sluk ALLE lysende ON-knapper først.';
+        const testBtn = document.createElement('button');
+        testBtn.className = 'px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer';
+        testBtn.textContent = '🔌 Test: Træk kabler ud nu';
+        testBtn.addEventListener('click', () => {
+          const activeChannels = state.channels.filter(c => c.on);
+          if (activeChannels.length > 0) {
+            playCablePop();
+            alertText.textContent = `💥 BRAG I HØJTTALERNE! Du glemte at slukke ON på ${activeChannels.length} kanal(er) (f.eks. ${activeChannels[0].name}). Sluk alle ON-knapper!`;
+          } else {
+            banner.classList.remove('bg-amber-500');
+            banner.classList.add('bg-emerald-500');
+            alertIcon.textContent = '✅';
+            alertText.textContent = 'PERFEKT! Alle ON-knapper er slukket – bandet kan skifte instrumenter uden støj i salen!';
+          }
+        });
+        alertActions.appendChild(testBtn);
+      } else if (scenarioKey === 'feedback') {
+        state.channels[0].on = true;
+        state.channels[0].fader = 0.88;
+        if (!state.isPlaying) togglePlayback();
+        setFeedbackActive(true);
+        alertIcon.textContent = '📢';
+        alertText.textContent = 'SCENARIE 2 (FEEDBACK-HYL!): Vokal 1 er skruet for højt op og hyler! Træk Vokal 1-faderen ned, indtil hyletonen stopper.';
+      } else if (scenarioKey === 'trap') {
+        state.activeMix = 3;
+        state.activeLayer = 'B';
+        if (!state.isPlaying) togglePlayback();
+        alertIcon.textContent = '⚠️';
+        alertText.textContent = 'SCENARIE 3 (BEGYNDERFÆLDEN!): Nogen har ramt MIX 3 og LAG B! Sluk den lysende MIX 3-knap, og tryk på LAG A til højre.';
+      } else if (scenarioKey === 'startup') {
+        state.masterFader = 0.04;
+        state.activeMix = 5;
+        state.channels[0].on = false;
+        if (!state.isPlaying) togglePlayback();
+        alertIcon.textContent = '🚀';
+        alertText.textContent = 'SCENARIE 4 (KONCERTSTART): Dørene er åbnet, men der er ingen vokal! Sluk MIX 5, skub LR SAL (Master) op på 0 dB, og tænd ON på Vokal 1.';
+      } else if (scenarioKey === 'vocalbalance') {
+        state.channels[0].fader = 0.42;
+        state.channels[1].fader = 0.38;
+        state.channels[2].fader = 0.90;
+        state.channels[4].fader = 0.88;
+        state.channels[7].fader = 0.92;
+        state.channels[8].fader = 0.90;
+        if (!state.isPlaying) togglePlayback();
+        alertIcon.textContent = '🎤';
+        alertText.textContent = 'SCENARIE 5 (SANGEN DRUKNER!): Instrumenterne overdøver sangeren. Skru El-Guitar, Klaver og Trommer ned under 0 dB, og løft Vokal 1 op!';
+      } else if (scenarioKey === 'muddyvocal') {
+        state.selectedChannel = 8;
+        state.channels[0].lmf = 11.5;
+        state.channels[0].hmf = -9.5;
+        state.channels[0].fader = 0.82;
+        if (!state.isPlaying) togglePlayback();
+        alertIcon.textContent = '🎛️';
+        alertText.textContent = 'SCENARIE 6 (MUDRET VOKAL): Vokal 1 lyder som om sangeren står i en papkasse! Tryk SEL på kanal 1, og skru LMF ned (eller nulstil EQ + giv lidt HMF).';
+      } else if (scenarioKey === 'clipping') {
+        state.channels[6].fader = 0.98;
+        state.channels[6].gain = 14;
+        state.channels[7].fader = 1.00;
+        state.channels[7].gain = 16;
+        if (!state.isPlaying) togglePlayback();
+        alertIcon.textContent = '🚨';
+        alertText.textContent = 'SCENARIE 7 (RØD ADVARSEL!): El-Bas (CH 7) og Stortromme (CH 8) blinker rødt og forvrænger! Træk begge fadere ned omkring 0 til -5 dB.';
+      } else if (scenarioKey === 'panerror') {
+        state.selectedChannel = 5;
+        state.channels[0].pan = 0.98;
+        state.channels[4].pan = 0.92;
+        if (!state.isPlaying) togglePlayback();
+        alertIcon.textContent = '↔️';
+        alertText.textContent = 'SCENARIE 8 (KUN LYD I HØJRE SIDE!): Publikums venstre side kan ikke høre Vokal 1! Tryk SEL på kanal 1 og dobbeltklik på den orange PAN-knap (til C).';
+      }
+
+      syncAudioNodes();
+      renderConsoleState();
+    }
+
+    function checkScenarioProgress() {
+      const banner = document.getElementById('alert-banner');
+      const alertIcon = document.getElementById('alert-icon');
+      const alertText = document.getElementById('alert-text');
+
+      const markSuccess = (msg) => {
+        banner.classList.remove('bg-amber-500');
+        banner.classList.add('bg-emerald-500');
+        alertIcon.textContent = '✅';
+        alertText.textContent = msg;
+      };
+
+      if (state.scenario === 'feedback' && state.feedbackActive) {
+        const ch1 = state.channels[0];
+        if (!ch1.on || ch1.fader <= 0.62) {
+          setFeedbackActive(false);
+          markSuccess('GODT REAGERET! Du fik stoppet hyletonen på Vokal 1 med det samme.');
+        }
+      } else if (state.scenario === 'trap') {
+        if (state.activeMix === null && state.activeLayer === 'A') {
+          markSuccess('SÅDAN! MIX-knappen er slukket og LAG A er aktivt – nu styrer faderne lyden i salen igen.');
+        }
+      } else if (state.scenario === 'startup') {
+        const masterOk = state.masterFader >= 0.66 && state.masterFader <= 0.80;
+        const mixOk = state.activeMix === null;
+        const vokalOk = state.channels[0].on && state.channels[0].fader >= 0.65;
+        if (masterOk && mixOk && vokalOk) {
+          markSuccess('KLAR TIL SHOW! Master står omkring 0 dB, MIX er slukket, og Vokal 1 går klart igennem til salen.');
+        }
+      } else if (state.scenario === 'vocalbalance') {
+        const vokal1 = state.channels[0].fader;
+        const loudInstruments = [2, 4, 7, 8].filter(idx => state.channels[idx].fader > 0.74);
+        if (vokal1 >= 0.72 && loudInstruments.length === 0) {
+          markSuccess('FLOT MIX! Instrumenterne er tæmmet under 0 dB, og Vokal 1 ligger tydeligt øverst i lydbilledet.');
+        }
+      } else if (state.scenario === 'muddyvocal') {
+        const ch1 = state.channels[0];
+        if (ch1.lmf <= 0.5 && ch1.hmf >= 0) {
+          markSuccess('KLAR STEMME! Du fik fjernet den mudrede lav-mellemtone (LMF), så ordene går tydeligt igennem.');
+        }
+      } else if (state.scenario === 'clipping') {
+        const bassOk = state.channels[6].fader <= 0.74;
+        const kickOk = state.channels[7].fader <= 0.74;
+        if (bassOk && kickOk) {
+          state.channels[6].gain = 0;
+          state.channels[7].gain = 0;
+          syncAudioNodes();
+          renderConsoleState();
+          markSuccess('REDNING FULDFØRT! El-Bas og Stortromme er nede i det grønne felt igen uden at overstyre højttalerne.');
+        }
+      } else if (state.scenario === 'panerror') {
+        const vokalPanOk = Math.abs(state.channels[0].pan) <= 0.12;
+        if (vokalPanOk) {
+          state.channels[4].pan = -0.2;
+          syncAudioNodes();
+          renderConsoleState();
+          markSuccess('PERFEKT BALANCERET! Vokal 1 står nu i midten (C), så alle 600 gæster i begge sider af salen hører sangeren.');
+        }
+      }
+    }
+
+    function resetConsole() {
+      setFeedbackActive(false);
+      state.activeMix = null;
+      state.activeLayer = 'A';
+      state.selectedChannel = 1;
+      state.masterFader = 0.72;
+      state.monoFader = 0.72;
+      state.channels.forEach((ch, idx) => {
+        ch.fader = LAYER_A_CHANNELS[idx].defaultFader;
+        ch.on = LAYER_A_CHANNELS[idx].defaultOn;
+        ch.gain = 0;
+        ch.lf = 0;
+        ch.lmf = 0;
+        ch.hmf = 0;
+        ch.hf = 0;
+        ch.pan = LAYER_A_CHANNELS[idx].pan;
+      });
+      document.getElementById('scenario-select').value = 'free';
+      applyScenario('free');
+      syncAudioNodes();
+      renderConsoleState();
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      buildConsoleDOM();
+      renderConsoleState();
+      updateLedMeters();
+
+      document.getElementById('btn-play-band').addEventListener('click', togglePlayback);
+      document.getElementById('btn-reset-console').addEventListener('click', resetConsole);
+
+      document.getElementById('scenario-select').addEventListener('change', (e) => {
+        applyScenario(e.target.value);
+      });
+
+      document.getElementById('btn-hpf').addEventListener('click', () => {
+        const ch = getSelectedCh();
+        ch.hpf = !ch.hpf;
+        syncAudioNodes();
+        renderConsoleState();
+      });
+
+      document.getElementById('btn-eq-reset').addEventListener('click', () => {
+        const ch = getSelectedCh();
+        ch.lf = 0;
+        ch.lmf = 0;
+        ch.hmf = 0;
+        ch.hf = 0;
+        syncAudioNodes();
+        renderConsoleState();
+        checkScenarioProgress();
+      });
+
+      const guidePanel = document.getElementById('guide-panel');
+      document.getElementById('btn-toggle-guide').addEventListener('click', () => {
+        guidePanel.classList.toggle('hidden');
+      });
+      document.getElementById('btn-close-guide').addEventListener('click', () => {
+        guidePanel.classList.add('hidden');
+      });
+    });
+  </script>
+</body>
+</html>
