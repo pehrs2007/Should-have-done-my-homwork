@@ -1,2 +1,3 @@
 # BURDE AT LAVE LEKTIER
-En lille hjemmeside, med projekter
+En landing page, med små projekter:
+https://pehrs2007.github.io/Skak/
