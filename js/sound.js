@@ -97,6 +97,89 @@ class SoundFX {
     this._tone(140, 48, 0.14, 'triangle', 0.2, 0);
     this._tone(95, 38, 0.16, 'square', 0.1, 0.01);
   }
+
+  thunder() {
+    const ctx = this._ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = 1.9;
+    const sampleRate = ctx.sampleRate;
+    const len = Math.floor(sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, sampleRate);
+    const data = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      // Brownish/rumble noise
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.06 * white) / 1.06;
+      data[i] = last * 3.5;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(65, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.36, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.35);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.55);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur);
+
+    // Sharp initial crack
+    this._tone(120, 32, 0.22, 'sawtooth', 0.14, 0);
+  }
+
+  setRainLevel(level) {
+    if (this.muted || level <= 0.01) {
+      if (this._rainGain && this.ctx) {
+        this._rainGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.15);
+      }
+      return;
+    }
+    const ctx = this._ensure();
+    if (!ctx) return;
+
+    if (!this._rainNode) {
+      const len = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1400;
+      filter.Q.value = 0.7;
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0001;
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start();
+
+      this._rainNode = src;
+      this._rainGain = gain;
+    }
+
+    this._rainGain.gain.setTargetAtTime(0.045 * Math.min(1, level), ctx.currentTime, 0.25);
+  }
 }
 
   Skak.soundFX = new SoundFX();

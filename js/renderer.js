@@ -50,6 +50,8 @@
     sand: 'assets/sand.png',
     water: 'assets/water.png',
     tree: 'assets/tree32x32.png',
+    stone: 'assets/stone.png',
+    rain: 'assets/Particles/Rain.png',
     piecesWhite: 'assets/Pieces/Pieces_white.png',
     piecesBlack: 'assets/Pieces/Pieces_black.png',
   };
@@ -619,7 +621,7 @@
       }
     }
 
-    renderWorld(world, landingState, dialogue, flashAlpha, now) {
+    renderWorld(world, landingState, dialogue, flashAlpha, storm, now) {
       if (!this.loaded) return;
 
       const { curR, curC, hop } = world.update(now);
@@ -633,7 +635,7 @@
       const baseC = Math.round(world.camC);
       const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
 
-      // 1. Draw open-world terrain tiles in Painter's Order and gather visible trees
+      // 1. Draw open-world terrain tiles in Painter's Order and gather visible trees & stones
       const objects = [];
 
       for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
@@ -677,8 +679,17 @@
                 depth: wr + wc,
                 x: treeX,
                 y: treeY,
-                tileX: pos.x,
-                tileY: pos.y,
+              });
+            }
+          } else if (world.hasStone(wr, wc)) {
+            const stoneX = pos.x;
+            const stoneY = pos.y - 3;
+            if (stoneX >= -16 && stoneX <= this.bufW && stoneY >= -16 && stoneY <= this.bufH + 16) {
+              objects.push({
+                kind: 'stone',
+                depth: wr + wc,
+                x: stoneX,
+                y: stoneY,
               });
             }
           }
@@ -707,12 +718,15 @@
       // Sort all objects back-to-front in Painter's Order
       objects.sort((a, b) => a.depth - b.depth);
 
-      // 3. Draw depth-sorted trees and pawn (trees in front of the player fade to 15% opacity)
+      // 3. Draw depth-sorted trees, stones, and pawn
       const treeImg = this.images.tree;
+      const stoneImg = this.images.stone;
       for (const obj of objects) {
         if (obj.kind === 'pawn') {
           this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
           this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+        } else if (obj.kind === 'stone') {
+          bctx.drawImage(stoneImg, obj.x, obj.y);
         } else {
           // Check if player is behind this tree (tree has greater isometric depth & overlaps pawn)
           const treeLeft = obj.x + 3;
@@ -737,20 +751,51 @@
         }
       }
 
-      // 3. Pixel-art dialogue box (appears after the pawn lands)
+      // 4. Storm atmosphere: darkening + pixel-art Rain.png droplets + lightning flash
+      if (storm && storm.intensity > 0) {
+        // Dark stormy tint (briefly lifted during lightning flash)
+        const darkAlpha = Math.max(0, 0.44 * storm.intensity - storm.lightningAlpha * 0.35);
+        if (darkAlpha > 0) {
+          bctx.fillStyle = `rgba(6, 10, 24, ${darkAlpha})`;
+          bctx.fillRect(0, 0, this.bufW, this.bufH);
+        }
+
+        // Pixel-art rain droplets using assets/Particles/Rain.png
+        const rainImg = this.images.rain;
+        if (rainImg && storm.drops.length > 0) {
+          const activeCount = Math.floor(storm.drops.length * storm.intensity);
+          for (let i = 0; i < activeCount; i++) {
+            const d = storm.drops[i];
+            const rx = Math.round(((d.x % (this.bufW + 24)) + (this.bufW + 24)) % (this.bufW + 24)) - 12;
+            const ry = Math.round(((d.y % (this.bufH + 24)) + (this.bufH + 24)) % (this.bufH + 24)) - 12;
+            bctx.drawImage(rainImg, rx, ry);
+          }
+        }
+      }
+
+      // 5. Pixel-art dialogue box (appears after the pawn lands)
       if (dialogue.active) {
         this._drawPixelDialogueBox(dialogue, now);
       }
 
-      // Brief impact shake on landing
+      // Combine landing impact shake and thunder rumble shake
       let shakeX = 0;
       let shakeY = 0;
-      if (landingState.impactShake > 0) {
-        shakeX = Math.round((Math.random() * 2 - 1) * landingState.impactShake);
-        shakeY = Math.round((Math.random() * 2 - 1) * landingState.impactShake);
+      const totalShake = Math.max(
+        landingState.impactShake || 0,
+        storm ? storm.thunderShake || 0 : 0
+      );
+      if (totalShake > 0) {
+        shakeX = Math.round((Math.random() * 2 - 1) * totalShake);
+        shakeY = Math.round((Math.random() * 2 - 1) * totalShake);
       }
 
-      this._blitToDisplay(shakeX, shakeY, flashAlpha);
+      const combinedFlash = Math.min(
+        1,
+        flashAlpha + (storm ? storm.lightningAlpha * 0.72 : 0)
+      );
+
+      this._blitToDisplay(shakeX, shakeY, combinedFlash);
     }
   }
 

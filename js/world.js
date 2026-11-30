@@ -41,8 +41,10 @@
       this.seed = seed;
       this.cache = new Map();
       this.treeCache = new Map();
+      this.stoneCache = new Map();
       // Pawn grid coordinates in infinite world
       this.pawn = { r: 0, c: 0 };
+      this.stepsWalked = 0;
       // Smoothly interpolated visual pawn position
       this.anim = null;
       // Camera tracks pawn smoothly in grid space
@@ -54,7 +56,9 @@
       this.seed = seed;
       this.cache.clear();
       this.treeCache.clear();
+      this.stoneCache.clear();
       this.pawn = { r: 0, c: 0 };
+      this.stepsWalked = 0;
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
@@ -105,8 +109,31 @@
       return present;
     }
 
+    hasStone(r, c) {
+      const key = `${r},${c}`;
+      if (this.stoneCache.has(key)) return this.stoneCache.get(key);
+
+      if (Math.abs(r) + Math.abs(c) <= 1) {
+        this.stoneCache.set(key, false);
+        return false;
+      }
+
+      const tile = this.getTile(r, c);
+      if ((tile !== 'grass' && tile !== 'sand') || this.hasTree(r, c)) {
+        this.stoneCache.set(key, false);
+        return false;
+      }
+
+      const roll = hash2D(r, c, this.seed + 1777);
+      const threshold = tile === 'sand' ? 0.09 : 0.045;
+      const present = roll < threshold;
+
+      this.stoneCache.set(key, present);
+      return present;
+    }
+
     isWalkable(r, c) {
-      return this.getTile(r, c) !== 'water' && !this.hasTree(r, c);
+      return this.getTile(r, c) !== 'water' && !this.hasTree(r, c) && !this.hasStone(r, c);
     }
 
     // Orthogonal (non-diagonal) neighbors only: N, S, E, W
@@ -135,6 +162,7 @@
       };
       this.pawn.r = nr;
       this.pawn.c = nc;
+      this.stepsWalked++;
       return true;
     }
 

@@ -7,7 +7,9 @@
   const DIALOGUE_TEXT =
     'Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost';
   const TRIGGER_MOVES = 12;
+  const STORM_STEPS = 100;
   const CHEAT_CODE = 'virgil';
+  const STORM_CHEAT = 'storm';
   let cheatBuffer = '';
 
   const engine = new ChessEngine();
@@ -41,6 +43,104 @@
     visibleChars: 0,
     lastCharTime: 0,
   };
+
+  // Storm state (begins after walking 100 tiles in the open world)
+  const storm = {
+    active: false,
+    startTime: 0,
+    intensity: 0,
+    lightningAlpha: 0,
+    thunderShake: 0,
+    nextStrikeTime: 0,
+    strikeStartTime: 0,
+    drops: [],
+    lastUpdate: 0,
+  };
+
+  function initRainDrops() {
+    storm.drops = [];
+    for (let i = 0; i < 65; i++) {
+      storm.drops.push({
+        x: Math.random() * 320,
+        y: Math.random() * 220,
+        speed: 0.85 + Math.random() * 0.45,
+      });
+    }
+  }
+
+  function resetStorm() {
+    storm.active = false;
+    storm.startTime = 0;
+    storm.intensity = 0;
+    storm.lightningAlpha = 0;
+    storm.thunderShake = 0;
+    storm.nextStrikeTime = 0;
+    storm.strikeStartTime = 0;
+    storm.lastUpdate = 0;
+    soundFX.setRainLevel(0);
+  }
+
+  function startStorm(now) {
+    if (storm.active) return;
+    storm.active = true;
+    storm.startTime = now;
+    storm.lastUpdate = now;
+    storm.nextStrikeTime = now + 1300;
+    if (storm.drops.length === 0) initRainDrops();
+  }
+
+  function updateStorm(now) {
+    if (!storm.active) {
+      if (world.stepsWalked >= STORM_STEPS) {
+        startStorm(now);
+      } else {
+        return;
+      }
+    }
+
+    const dt = Math.min(0.05, (now - storm.lastUpdate) / 1000);
+    storm.lastUpdate = now;
+
+    // Smoothly darken & ramp up rain over 3.5 seconds
+    const elapsed = (now - storm.startTime) / 1000;
+    storm.intensity = Math.min(1, elapsed / 3.5);
+    soundFX.setRainLevel(storm.intensity);
+
+    // Move rain droplets along the diagonal slope of Rain.png (-1x, +2.2y)
+    for (const d of storm.drops) {
+      d.x -= 42 * d.speed * dt;
+      d.y += 92 * d.speed * dt;
+    }
+
+    // Periodic lightning flash & thunder boom
+    if (now >= storm.nextStrikeTime && storm.intensity > 0.35) {
+      storm.strikeStartTime = now;
+      storm.nextStrikeTime = now + 5200 + Math.random() * 6200;
+      soundFX.thunder();
+    }
+
+    if (storm.strikeStartTime > 0) {
+      const sElapsed = (now - storm.strikeStartTime) / 1000;
+      if (sElapsed < 0.08) {
+        storm.lightningAlpha = 1.0;
+        storm.thunderShake = 2.0;
+      } else if (sElapsed < 0.14) {
+        storm.lightningAlpha = 0.25;
+        storm.thunderShake = 1.5;
+      } else if (sElapsed < 0.23) {
+        storm.lightningAlpha = 0.85;
+        storm.thunderShake = 2.0;
+      } else if (sElapsed < 0.55) {
+        const fade = 1 - (sElapsed - 0.23) / 0.32;
+        storm.lightningAlpha = fade * 0.6;
+        storm.thunderShake = fade * 1.5;
+      } else {
+        storm.lightningAlpha = 0;
+        storm.thunderShake = 0;
+        storm.strikeStartTime = 0;
+      }
+    }
+  }
 
   function isHumanTurn() {
     if (mode === 'pvp') return true;
@@ -146,6 +246,7 @@
     // Dialogue waits until the pawn lands
     dialogue.active = false;
     dialogue.visibleChars = 0;
+    resetStorm();
   }
 
   function skipToOpenWorld() {
@@ -165,6 +266,7 @@
     landingState.spinAngle = 0;
     landingState.impactShake = 0;
     dialogue.active = false;
+    resetStorm();
   }
 
   function executeMove(move) {
@@ -277,6 +379,7 @@
     phase = 'chess';
     collapse = null;
     dialogue.active = false;
+    resetStorm();
     engine.reset();
     clearSelection();
     renderer.activeAnim = null;
@@ -339,12 +442,19 @@
   window.addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
 
-    // Cheat code "virgil" skips straight into the open world
+    // Cheat codes: "virgil" skips to open world, "storm" jumps to 100 steps & triggers rain/thunder
     if (k.length === 1 && k >= 'a' && k <= 'z') {
-      cheatBuffer = (cheatBuffer + k).slice(-CHEAT_CODE.length);
-      if (cheatBuffer === CHEAT_CODE) {
+      cheatBuffer = (cheatBuffer + k).slice(-8);
+      if (cheatBuffer.endsWith(CHEAT_CODE)) {
         cheatBuffer = '';
         skipToOpenWorld();
+        return;
+      }
+      if (cheatBuffer.endsWith(STORM_CHEAT)) {
+        cheatBuffer = '';
+        if (phase !== 'world') skipToOpenWorld();
+        world.stepsWalked = Math.max(world.stepsWalked, STORM_STEPS);
+        startStorm(performance.now());
         return;
       }
     }
@@ -384,7 +494,10 @@
     }
 
     if (k === 'n') resetToChess();
-    else if (k === 'm') soundFX.muted = !soundFX.muted;
+    else if (k === 'm') {
+      soundFX.muted = !soundFX.muted;
+      if (soundFX.muted) soundFX.setRainLevel(0);
+    }
   });
 
   window.addEventListener('resize', () => renderer.resize());
@@ -443,7 +556,8 @@
         if (dialogue.visibleChars % 3 === 0) soundFX.textBlip();
       }
 
-      renderer.renderWorld(world, landingState, dialogue, flashAlpha, now);
+      updateStorm(now);
+      renderer.renderWorld(world, landingState, dialogue, flashAlpha, storm, now);
     }
 
     requestAnimationFrame(loop);
