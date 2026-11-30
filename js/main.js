@@ -6,7 +6,7 @@
 
   const DIALOGUE_TEXT =
     'Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost';
-  const TRIGGER_MOVES = 7;
+  const TRIGGER_MOVES = 12;
   const CHEAT_CODE = 'virgil';
   let cheatBuffer = '';
 
