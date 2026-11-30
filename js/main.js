@@ -71,8 +71,8 @@
     dialogue.lastCharTime = now + delayMs;
   }
 
-  function spawnGateOutOfBounds() {
-    if (world.gate) return;
+  function spawnGateOutOfBounds(forceRelocate = false) {
+    if (world.gate && !forceRelocate) return;
     // Place the single Gate of Hell just outside the visible viewport edge in the player's heading
     const dir = world.lastDir || { dr: -1, dc: 0 };
     const offscreenDist = Math.max(
@@ -81,7 +81,7 @@
     );
     const gr = world.pawn.r + dir.dr * offscreenDist;
     const gc = world.pawn.c + dir.dc * offscreenDist;
-    world.spawnGate(gr, gc);
+    world.spawnGate(gr, gc, world.pawn.r, world.pawn.c, forceRelocate);
   }
 
   function initRainDrops() {
@@ -159,7 +159,16 @@
       storm.thunderBeganSteps !== null &&
       world.stepsWalked - storm.thunderBeganSteps >= GATE_STEPS_AFTER_THUNDER
     ) {
-      spawnGateOutOfBounds();
+      spawnGateOutOfBounds(false);
+    }
+
+    // Silent relocation safety net: if player walks >18 tiles away without ever seeing the gate,
+    // silently relocate it ahead of their new heading with a fresh broken chess-tile trail
+    if (world.gate && !world.gateSeen) {
+      const dist = Math.hypot(world.pawn.r - world.gate.r, world.pawn.c - world.gate.c);
+      if (dist > 18) {
+        spawnGateOutOfBounds(true);
+      }
     }
 
     // Open Dante's gate inscription dialogue when within 5 tiles of the Gate of Hell

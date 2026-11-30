@@ -48,6 +48,9 @@
       this.lastDir = { dr: -1, dc: 0 };
       // Single Gate of Hell location: { r, c } or null
       this.gate = null;
+      this.gateSeen = false;
+      // Broken chess-tile trail leading to the gate (Map of "r,c" -> 'white'|'black'|'clear')
+      this.trailTiles = new Map();
       // Smoothly interpolated visual pawn position
       this.anim = null;
       // Camera tracks pawn smoothly in grid space
@@ -64,17 +67,16 @@
       this.stepsWalked = 0;
       this.lastDir = { dr: -1, dc: 0 };
       this.gate = null;
+      this.gateSeen = false;
+      this.trailTiles.clear();
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
     }
 
-    spawnGate(gr, gc) {
-      if (this.gate) return;
-      this.gate = { r: gr, c: gc };
-      // Invalidate nearby caches so the grove & clear paths generate around the gate
-      for (let r = gr - 8; r <= gr + 8; r++) {
-        for (let c = gc - 8; c <= gc + 8; c++) {
+    _invalidateArea(cr, cc, rad = 8) {
+      for (let r = cr - rad; r <= cr + rad; r++) {
+        for (let c = cc - rad; c <= cc + rad; c++) {
           const key = `${r},${c}`;
           this.cache.delete(key);
           this.treeCache.delete(key);
@@ -83,9 +85,67 @@
       }
     }
 
+    spawnGate(gr, gc, fromR = this.pawn.r, fromC = this.pawn.c, forceRelocate = false) {
+      if (this.gate && !forceRelocate) return;
+
+      // Clean up old gate & trail caches if relocating silently
+      if (this.gate) {
+        this._invalidateArea(this.gate.r, this.gate.c, 8);
+        for (const key of this.trailTiles.keys()) {
+          this.cache.delete(key);
+          this.treeCache.delete(key);
+          this.stoneCache.delete(key);
+        }
+        this.trailTiles.clear();
+      }
+
+      this.gate = { r: gr, c: gc };
+      this.gateSeen = false;
+
+      // Build a broken chess-tile trail starting 2 steps from the player toward the gate
+      let cr = fromR;
+      let cc = fromC;
+      let stepIdx = 0;
+      while (cr !== gr || cc !== gc) {
+        const dr = gr - cr;
+        const dc = gc - cc;
+        // Step orthogonally, slightly weaving when both axes differ
+        if (dr !== 0 && (dc === 0 || (stepIdx % 2 === 0))) {
+          cr += Math.sign(dr);
+        } else if (dc !== 0) {
+          cc += Math.sign(dc);
+        }
+        stepIdx++;
+        if (cr === gr && cc === gc) break;
+        if (stepIdx < 2) continue;
+
+        const key = `${cr},${cc}`;
+        const brokenRoll = hash2D(cr, cc, this.seed + 3137);
+        // ~72% weathered chess tiles, ~28% grass gaps so it feels broken & organic
+        if (brokenRoll < 0.72) {
+          this.trailTiles.set(key, ((cr + cc) & 1) === 0 ? 'white' : 'black');
+        } else {
+          this.trailTiles.set(key, 'clear');
+        }
+        this.cache.delete(key);
+        this.treeCache.delete(key);
+        this.stoneCache.delete(key);
+      }
+
+      this._invalidateArea(gr, gc, 8);
+    }
+
     getTile(r, c) {
       const key = `${r},${c}`;
       if (this.cache.has(key)) return this.cache.get(key);
+
+      // Broken chess-tile trail leading toward the Gate of Hell
+      if (this.trailTiles.has(key)) {
+        const t = this.trailTiles.get(key);
+        const res = t === 'clear' ? 'grass' : t;
+        this.cache.set(key, res);
+        return res;
+      }
 
       // Ensure dry grass around the Gate of Hell
       if (this.gate) {
@@ -116,8 +176,8 @@
       const key = `${r},${c}`;
       if (this.treeCache.has(key)) return this.treeCache.get(key);
 
-      // Keep spawn tile and immediate orthogonal neighbors clear
-      if (Math.abs(r) + Math.abs(c) <= 1) {
+      // Keep spawn tile, immediate neighbors, and the chess-tile trail clear of trees
+      if (Math.abs(r) + Math.abs(c) <= 1 || this.trailTiles.has(key)) {
         this.treeCache.set(key, false);
         return false;
       }
@@ -163,7 +223,7 @@
       const key = `${r},${c}`;
       if (this.stoneCache.has(key)) return this.stoneCache.get(key);
 
-      if (Math.abs(r) + Math.abs(c) <= 1) {
+      if (Math.abs(r) + Math.abs(c) <= 1 || this.trailTiles.has(key)) {
         this.stoneCache.set(key, false);
         return false;
       }

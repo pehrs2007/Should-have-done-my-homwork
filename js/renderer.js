@@ -662,7 +662,7 @@
               world.isWalkable(wr, wc)
             ) {
               tint = 'rgba(255, 255, 255, 0.35)';
-            } else if (((wr + wc) & 1) !== 0) {
+            } else if (((wr + wc) & 1) !== 0 && type !== 'white' && type !== 'black') {
               // Subtle checkerboard darkening echoing the chessboard grid
               tint = 'rgba(0, 0, 0, 0.09)';
             }
@@ -675,6 +675,9 @@
             const gateX = pos.x - 8;
             const gateY = pos.y - 19;
             if (gateX >= -32 && gateX <= this.bufW && gateY >= -32 && gateY <= this.bufH + 20) {
+              if (gateX >= -4 && gateX <= this.bufW - 28 && gateY >= -4 && gateY <= this.bufH - 28) {
+                world.gateSeen = true;
+              }
               objects.push({
                 kind: 'gate',
                 depth: wr + wc,
