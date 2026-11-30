@@ -40,6 +40,7 @@
     constructor(seed = 1321) {
       this.seed = seed;
       this.cache = new Map();
+      this.treeCache = new Map();
       // Pawn grid coordinates in infinite world
       this.pawn = { r: 0, c: 0 };
       // Smoothly interpolated visual pawn position
@@ -52,6 +53,7 @@
     reset(seed = Math.floor(Math.random() * 100000)) {
       this.seed = seed;
       this.cache.clear();
+      this.treeCache.clear();
       this.pawn = { r: 0, c: 0 };
       this.anim = null;
       this.camR = 0;
@@ -78,8 +80,33 @@
       return type;
     }
 
+    hasTree(r, c) {
+      const key = `${r},${c}`;
+      if (this.treeCache.has(key)) return this.treeCache.get(key);
+
+      // Keep spawn tile and immediate orthogonal neighbors clear
+      if (Math.abs(r) + Math.abs(c) <= 1) {
+        this.treeCache.set(key, false);
+        return false;
+      }
+
+      if (this.getTile(r, c) !== 'grass') {
+        this.treeCache.set(key, false);
+        return false;
+      }
+
+      // Forest density noise + per-tile hash for organic groves with walkable paths
+      const forestDensity = smoothNoise(r * 0.22, c * 0.22, this.seed + 503);
+      const roll = hash2D(r, c, this.seed + 911);
+      const threshold = forestDensity > 0.45 ? 0.24 : 0.08;
+      const present = roll < threshold;
+
+      this.treeCache.set(key, present);
+      return present;
+    }
+
     isWalkable(r, c) {
-      return this.getTile(r, c) !== 'water';
+      return this.getTile(r, c) !== 'water' && !this.hasTree(r, c);
     }
 
     // Orthogonal (non-diagonal) neighbors only: N, S, E, W

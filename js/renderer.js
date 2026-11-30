@@ -49,6 +49,7 @@
     grass: 'assets/grass.png',
     sand: 'assets/sand.png',
     water: 'assets/water.png',
+    tree: 'assets/tree32x32.png',
     piecesWhite: 'assets/Pieces/Pieces_white.png',
     piecesBlack: 'assets/Pieces/Pieces_black.png',
   };
@@ -630,9 +631,11 @@
 
       const baseR = Math.round(world.camR);
       const baseC = Math.round(world.camC);
-      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 2;
+      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
 
-      // 1. Draw open-world terrain tiles in Painter's Order (fills full viewport at locked chess scale!)
+      // 1. Draw open-world terrain tiles in Painter's Order and gather visible trees
+      const objects = [];
+
       for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
         for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
           const wc = sum - wr;
@@ -643,40 +646,96 @@
           const zOff = type === 'water' ? 2 + wave : type === 'sand' ? 1 : 0;
           const pos = this.worldToNative(wr, wc, world.camR, world.camC, zOff);
 
-          if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
-            continue;
+          // Render terrain tile if inside viewport
+          if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH) {
+            let tint = null;
+            if (
+              landingState.landed &&
+              !dialogue.active &&
+              this.hoverWorldTile &&
+              this.hoverWorldTile.r === wr &&
+              this.hoverWorldTile.c === wc &&
+              world.isAdjacentOrthogonal(wr, wc) &&
+              world.isWalkable(wr, wc)
+            ) {
+              tint = 'rgba(255, 255, 255, 0.35)';
+            } else if (((wr + wc) & 1) !== 0) {
+              // Subtle checkerboard darkening echoing the chessboard grid
+              tint = 'rgba(0, 0, 0, 0.09)';
+            }
+
+            this._drawTintedTile(type, pos.x, pos.y, tint);
           }
 
-          let tint = null;
-          if (
-            landingState.landed &&
-            !dialogue.active &&
-            this.hoverWorldTile &&
-            this.hoverWorldTile.r === wr &&
-            this.hoverWorldTile.c === wc &&
-            world.isAdjacentOrthogonal(wr, wc) &&
-            world.isWalkable(wr, wc)
-          ) {
-            tint = 'rgba(255, 255, 255, 0.35)';
-          } else if (((wr + wc) & 1) !== 0) {
-            // Subtle checkerboard darkening echoing the chessboard grid
-            tint = 'rgba(0, 0, 0, 0.09)';
+          // Collect trees (with extra vertical margin for 32px tall canopies)
+          if (world.hasTree(wr, wc)) {
+            const treeX = pos.x - 8;
+            const treeY = pos.y - 19;
+            if (treeX >= -32 && treeX <= this.bufW && treeY >= -32 && treeY <= this.bufH + 20) {
+              objects.push({
+                kind: 'tree',
+                depth: wr + wc,
+                x: treeX,
+                y: treeY,
+                tileX: pos.x,
+                tileY: pos.y,
+              });
+            }
           }
-
-          this._drawTintedTile(type, pos.x, pos.y, tint);
         }
       }
 
-      // 2. Draw pixel shadow + single white pawn (still falling & spinning until it lands!)
+      // 2. Compute pawn screen position and bounding box for tree-occlusion checks
       const pawnTileType = world.getTile(Math.round(curR), Math.round(curC));
       const pawnZ = pawnTileType === 'sand' ? 1 : 0;
       const pawnPos = this.worldToNative(curR, curC, world.camR, world.camC, pawnZ);
-
       const totalHeight = landingState.landed ? hop : landingState.fallHeight;
       const spinAngle = landingState.landed ? 0 : landingState.spinAngle;
+      const pawnDepth = curR + curC;
 
-      this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
-      this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+      const pawnSp = PIECE_SPRITES.p;
+      const pawnLeft = Math.round(pawnPos.x + 8 - pawnSp.cx);
+      const pawnTop = Math.round(pawnPos.y + 9 - pawnSp.sh - totalHeight);
+      const pawnRight = pawnLeft + pawnSp.sw;
+      const pawnBottom = pawnTop + pawnSp.sh;
+
+      objects.push({
+        kind: 'pawn',
+        depth: pawnDepth,
+      });
+
+      // Sort all objects back-to-front in Painter's Order
+      objects.sort((a, b) => a.depth - b.depth);
+
+      // 3. Draw depth-sorted trees and pawn (trees in front of the player fade to 15% opacity)
+      const treeImg = this.images.tree;
+      for (const obj of objects) {
+        if (obj.kind === 'pawn') {
+          this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+          this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+        } else {
+          // Check if player is behind this tree (tree has greater isometric depth & overlaps pawn)
+          const treeLeft = obj.x + 3;
+          const treeTop = obj.y + 3;
+          const treeRight = obj.x + 29;
+          const treeBottom = obj.y + 28;
+          const overlapsPawn =
+            obj.depth > pawnDepth &&
+            pawnRight > treeLeft &&
+            pawnLeft < treeRight &&
+            pawnBottom > treeTop &&
+            pawnTop < treeBottom;
+
+          if (overlapsPawn) {
+            bctx.save();
+            bctx.globalAlpha = 0.15;
+            bctx.drawImage(treeImg, obj.x, obj.y);
+            bctx.restore();
+          } else {
+            bctx.drawImage(treeImg, obj.x, obj.y);
+          }
+        }
+      }
 
       // 3. Pixel-art dialogue box (appears after the pawn lands)
       if (dialogue.active) {
