@@ -162,9 +162,8 @@
       spawnGateOutOfBounds(false);
     }
 
-    // Silent relocation safety net: if player walks >18 tiles away without ever seeing the gate,
-    // silently relocate it ahead of their new heading with a fresh broken chess-tile trail
-    if (world.gate && !world.gateSeen) {
+    // Relocate only until the broken-tile trail enters the visible frame.
+    if (world.gate && !world.gateTrailSeen) {
       const dist = Math.hypot(world.pawn.r - world.gate.r, world.pawn.c - world.gate.c);
       if (dist > 18) {
         spawnGateOutOfBounds(true);

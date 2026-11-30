@@ -35,7 +35,7 @@
     }
     return val;
   }
-
+//Shout out to Dante
   class OpenWorld {
     constructor(seed = 1321) {
       this.seed = seed;
@@ -49,6 +49,7 @@
       // Single Gate of Hell location: { r, c } or null
       this.gate = null;
       this.gateSeen = false;
+      this.gateTrailSeen = false;
       // Broken chess-tile trail leading to the gate (Map of "r,c" -> 'white'|'black'|'clear')
       this.trailTiles = new Map();
       // Smoothly interpolated visual pawn position
@@ -68,6 +69,7 @@
       this.lastDir = { dr: -1, dc: 0 };
       this.gate = null;
       this.gateSeen = false;
+      this.gateTrailSeen = false;
       this.trailTiles.clear();
       this.anim = null;
       this.camR = 0;
@@ -101,6 +103,7 @@
 
       this.gate = { r: gr, c: gc };
       this.gateSeen = false;
+      this.gateTrailSeen = false;
 
       // Build a broken chess-tile trail starting 2 steps from the player toward the gate
       let cr = fromR;
@@ -164,8 +167,8 @@
       }
 
       let type = 'grass';
-      if (elev < 0.35) type = 'water';
-      else if (elev < 0.44) type = 'sand';
+      if (elev < 0.25) type = 'water';
+      else if (elev < 0.35) type = 'sand';
       else type = 'grass';
 
       this.cache.set(key, type);
@@ -240,7 +243,7 @@
       }
 
       const roll = hash2D(r, c, this.seed + 1777);
-      const threshold = tile === 'sand' ? 0.09 : 0.045;
+      const threshold = tile === 'sand' ? 0.02 : 0.001;
       const present = roll < threshold;
 
       this.stoneCache.set(key, present);

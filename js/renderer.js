@@ -651,6 +651,11 @@
 
           // Render terrain tile if inside viewport
           if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH) {
+            const trailType = world.gate ? world.trailTiles.get(`${wr},${wc}`) : null;
+            if (trailType === 'white' || trailType === 'black') {
+              world.gateTrailSeen = true;
+            }
+
             let tint = null;
             if (
               landingState.landed &&
@@ -766,7 +771,7 @@
 
           if (overlapsPawn) {
             bctx.save();
-            bctx.globalAlpha = 0.15;
+            bctx.globalAlpha = 0.25;
             bctx.drawImage(treeImg, obj.x, obj.y);
             bctx.restore();
           } else {
