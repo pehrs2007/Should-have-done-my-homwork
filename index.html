@@ -3,16 +3,41 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Burde at lave lektier</title>
+  <meta name="theme-color" content="#faf9f6" />
+  <meta name="description" content="Spil og projekter af Burde at lave lektier." />
+  <title>Burde at lave lektier — portfolio</title>
+  <link rel="stylesheet" href="landing.css" />
 </head>
 <body>
-  <h1>Burde at lave lektier</h1>
+  <div class="page">
+    <header class="site-header">
+      <a class="wordmark" href="./">Should have done my homework</a>
+      <a class="header-link" href="#projekter">projects <span aria-hidden="true">↓</span></a>
+    </header>
 
-  <img src="EPLOGO.gif" width="32" height="32"><p><a href="en-passant.html">En Passant</a></p>
-  <p>
-    Skak er et klassisk strategisk brætspil for to spillere, hvor målet er at sætte
-    modstanderens konge skakmat. Hver spiller begynder med 16 brikker på et bræt med
-    64 felter, og hvert træk kræver planlægning, taktik og omtanke.
-  </p>
+    <main>
+      <section class="intro" aria-labelledby="page-title">
+        <h1 id="page-title">Should have done my homework</h1>
+        <p>PEHS2007</p>
+      </section>
+
+      <section class="projects" id="projekter" aria-labelledby="projects-title">
+        <div class="section-heading">
+          <h2 id="projects-title">Projects</h2>
+        </div>
+
+        <a class="project-card" href="en-passant.html">
+          <div class="project-icon">
+            <img src="EPLOGO.gif" width="48" height="48" alt="" />
+          </div>
+          <div class="project-info">
+            <h3>En Passant</h3>
+            <p>A Dantean chess game. 16 pieces, 64 squares.</p>
+          </div>
+          <span class="project-arrow" aria-hidden="true">↗</span>
+        </a>
+      </section>
+    </main>
+  </div>
 </body>
 </html>
