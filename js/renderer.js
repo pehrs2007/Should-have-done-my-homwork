@@ -360,7 +360,7 @@
       this.bctx.drawImage(this.pieceBuf, 0, 0, sp.sw, sp.sh, drawX, drawY, sp.sw, sp.sh);
     }
 
-    _blitToDisplay(shakeX = 0, shakeY = 0, flashAlpha = 0) {
+    _blitToDisplay(shakeX = 0, shakeY = 0, flashAlpha = 0, blackAlpha = 0) {
       const ctx = this.ctx;
       const dpr = window.devicePixelRatio || 1;
       const cssW = this.canvas.width / dpr;
@@ -384,6 +384,10 @@
 
       if (flashAlpha > 0) {
         ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, flashAlpha)})`;
+        ctx.fillRect(0, 0, cssW, cssH);
+      }
+      if (blackAlpha > 0) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(1, blackAlpha)})`;
         ctx.fillRect(0, 0, cssW, cssH);
       }
       ctx.restore();
@@ -684,34 +688,45 @@
       return null;
     }
 
-    renderDungeon(dungeonWorld, dialogue, now) {
+    renderDungeon(dungeonWorld, dungeonLanding, dialogue, now) {
       if (!this.loaded) return;
 
       const { curR, curC, hop } = dungeonWorld.update(now);
 
       const bctx = this.bctx;
-      bctx.fillStyle = '#050408';
+      bctx.fillStyle = '#000000';
       bctx.fillRect(0, 0, this.bufW, this.bufH);
       bctx.imageSmoothingEnabled = false;
 
+      const landed = dungeonLanding.landed;
+      const totalHeight = landed ? hop : dungeonLanding.fallHeight;
+      const spinAngle = landed ? 0 : dungeonLanding.spinAngle;
+
+      // Camera follows the pawn downward during the 5-second drop, then settles onto the floor
+      const camDropShift = landed ? 0 : Math.max(0, totalHeight - 10);
+
       const baseR = Math.round(dungeonWorld.camR);
       const baseC = Math.round(dungeonWorld.camC);
-      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
+      const visionRadius = 5;
 
-      // 1. Draw walkable dungeon floor tiles using assets/dungeon Floor.png
-      for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
-        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+      // 1. Draw only dungeon floor tiles within 5 tiles of the player (cached discrete shadow bands)
+      for (let sum = (baseR + baseC - visionRadius * 2); sum <= (baseR + baseC + visionRadius * 2); sum++) {
+        for (let wr = baseR - visionRadius; wr <= baseR + visionRadius; wr++) {
           const wc = sum - wr;
-          if (wc < baseC - radius || wc > baseC + radius) continue;
+          if (wc < baseC - visionRadius || wc > baseC + visionRadius) continue;
           if (!dungeonWorld.isFloor(wr, wc)) continue;
 
-          const pos = this.worldToNative(wr, wc, dungeonWorld.camR, dungeonWorld.camC, 0);
+          const dist = Math.hypot(wr - curR, wc - curC);
+          if (dist > visionRadius) continue;
+
+          const pos = this.worldToNative(wr, wc, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
           if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
             continue;
           }
 
           let tint = null;
           if (
+            landed &&
             !dialogue.active &&
             this.hoverWorldTile &&
             this.hoverWorldTile.r === wr &&
@@ -720,6 +735,12 @@
             dungeonWorld.isWalkable(wr, wc)
           ) {
             tint = 'rgba(255, 255, 255, 0.35)';
+          } else if (dist > 4.35) {
+            tint = 'rgba(0, 0, 0, 0.82)';
+          } else if (dist > 3.55) {
+            tint = 'rgba(0, 0, 0, 0.62)';
+          } else if (dist > 2.65) {
+            tint = 'rgba(0, 0, 0, 0.36)';
           } else if (((wr + wc) & 1) !== 0) {
             tint = 'rgba(0, 0, 0, 0.12)';
           }
@@ -728,20 +749,30 @@
         }
       }
 
-      // 2. Draw pixel shadow + single white pawn
-      const pawnPos = this.worldToNative(curR, curC, dungeonWorld.camR, dungeonWorld.camC, 0);
-      this._drawPixelShadow(pawnPos.x, pawnPos.y, hop);
-      this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, hop, null, 0);
+      // 2. Draw pixel shadow on floor + single white pawn (spinning during the 5s drop)
+      const pawnPos = this.worldToNative(curR, curC, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
+      if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
+        this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+      }
+      this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
 
       // 3. Dialogue box if active
       if (dialogue.active) {
         this._drawPixelDialogueBox(dialogue, now, false);
       }
 
-      this._blitToDisplay(0, 0, 0);
+      // Brief impact shake on landing
+      let shakeX = 0;
+      let shakeY = 0;
+      if (dungeonLanding.impactShake > 0) {
+        shakeX = Math.round((Math.random() * 2 - 1) * dungeonLanding.impactShake);
+        shakeY = Math.round((Math.random() * 2 - 1) * dungeonLanding.impactShake);
+      }
+
+      this._blitToDisplay(shakeX, shakeY, 0, 0);
     }
 
-    renderWorld(world, landingState, dialogue, flashAlpha, storm, now) {
+    renderWorld(world, landingState, dialogue, flashAlpha, storm, now, blackAlpha = 0, extraShake = 0) {
       if (!this.loaded) return;
 
       const { curR, curC, hop } = world.update(now);
@@ -926,12 +957,13 @@
         this._drawPixelDialogueBox(dialogue, now);
       }
 
-      // Combine landing impact shake and thunder rumble shake
+      // Combine landing impact shake, thunder rumble shake, and gate fade shake
       let shakeX = 0;
       let shakeY = 0;
       const totalShake = Math.max(
         landingState.impactShake || 0,
-        storm ? storm.thunderShake || 0 : 0
+        storm ? storm.thunderShake || 0 : 0,
+        extraShake || 0
       );
       if (totalShake > 0) {
         shakeX = Math.round((Math.random() * 2 - 1) * totalShake);
@@ -943,7 +975,7 @@
         flashAlpha + (storm ? storm.lightningAlpha * 0.72 : 0)
       );
 
-      this._blitToDisplay(shakeX, shakeY, combinedFlash);
+      this._blitToDisplay(shakeX, shakeY, combinedFlash, blackAlpha);
     }
   }
 

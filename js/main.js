@@ -24,7 +24,7 @@
   const world = new OpenWorld(1321);
   const dungeonWorld = new DungeonWorld(1321);
 
-  // Phases: 'chess' | 'collapse' | 'world' | 'dungeonIntro' | 'dungeon'
+  // Phases: 'chess' | 'collapse' | 'world' | 'gateFade' | 'dungeonIntro' | 'dungeon'
   let phase = 'chess';
   let mode = 'ai';
   const aiColor = 'b';
@@ -34,11 +34,23 @@
 
   let collapse = null;
   let worldEnterTime = 0;
+  let gateFadeStartTime = 0;
+  let dungeonDropStartTime = 0;
 
   // Landing state for the falling & spinning hero pawn in the open world
   const landingState = {
     landed: false,
     fallHeight: 68,
+    spinAngle: 0,
+    impactShake: 0,
+    landTime: 0,
+  };
+
+  // 5-second spinning drop state when falling into the dungeon
+  const DUNGEON_DROP_DURATION = 5.0;
+  const dungeonLanding = {
+    landed: false,
+    fallHeight: 260,
     spinAngle: 0,
     impactShake: 0,
     landTime: 0,
@@ -81,16 +93,35 @@
     dialogue.onComplete = onComplete;
   }
 
-  function enterDungeonSequence(now = performance.now()) {
+  function startDungeonDrop(now = performance.now()) {
+    phase = 'dungeon';
+    dungeonDropStartTime = now;
+    dungeonLanding.landed = false;
+    dungeonLanding.fallHeight = 260;
+    dungeonLanding.spinAngle = 0;
+    dungeonLanding.impactShake = 0;
+    dungeonLanding.landTime = 0;
+  }
+
+  function enterDungeonIntro(now = performance.now()) {
     resetStorm();
     clearSelection();
     renderer.hoverWorldTile = null;
     dungeonWorld.generate(1321);
     phase = 'dungeonIntro';
-    soundFX.thunder();
     openDialogue(DUNGEON_INTRO_TEXT, now, 220, true, () => {
-      phase = 'dungeon';
+      startDungeonDrop(performance.now());
     });
+  }
+
+  function enterDungeonSequence(now = performance.now()) {
+    // Fade open world to black with shaking before showing the black-screen dialogue
+    clearSelection();
+    renderer.hoverWorldTile = null;
+    gateFadeStartTime = now;
+    phase = 'gateFade';
+    soundFX.quake();
+    soundFX.thunder();
   }
 
   function spawnGateOutOfBounds(forceRelocate = false) {
@@ -472,6 +503,7 @@
   }
 
   function handleDungeonClick(tile) {
+    if (!dungeonLanding.landed) return;
     if (dialogue.active) {
       advanceOrCloseDialogue();
       return;
@@ -541,7 +573,10 @@
       renderer.hoverWorldTile = null;
       canvas.style.cursor = 'pointer';
     } else if (phase === 'dungeon') {
-      if (dialogue.active) {
+      if (!dungeonLanding.landed) {
+        renderer.hoverWorldTile = null;
+        canvas.style.cursor = 'default';
+      } else if (dialogue.active) {
         renderer.hoverWorldTile = null;
         canvas.style.cursor = 'pointer';
       } else {
@@ -606,10 +641,13 @@
       }
       if (cheatBuffer.endsWith(HELL_CHEAT)) {
         cheatBuffer = '';
+        if (phase !== 'world') skipToOpenWorld();
         enterDungeonSequence(performance.now());
         return;
       }
     }
+
+    if (phase === 'gateFade') return;
 
     if (phase === 'dungeonIntro') {
       if (k === ' ' || k === 'enter') {
@@ -621,6 +659,7 @@
 
     if (phase === 'world' || phase === 'dungeon') {
       if (phase === 'world' && !landingState.landed) return;
+      if (phase === 'dungeon' && !dungeonLanding.landed) return;
       if (dialogue.active) {
         if (k === ' ' || k === 'enter') {
           e.preventDefault();
@@ -727,12 +766,43 @@
       tickDialogue(now);
       updateStorm(now);
       renderer.renderWorld(world, landingState, dialogue, flashAlpha, storm, now);
+    } else if (phase === 'gateFade') {
+      const fadeElapsed = (now - gateFadeStartTime) / 1000;
+      const fadeDur = 1.25;
+      const t = Math.min(1, fadeElapsed / fadeDur);
+      const blackAlpha = t * t;
+      const shakeMag = 1.2 + t * 2.6;
+      updateStorm(now);
+      renderer.renderWorld(world, landingState, dialogue, 0, storm, now, blackAlpha, shakeMag);
+      if (t >= 1) {
+        enterDungeonIntro(now);
+      }
     } else if (phase === 'dungeonIntro') {
       tickDialogue(now);
       renderer.renderBlackDialogue(dialogue, now);
     } else if (phase === 'dungeon') {
+      if (!dungeonLanding.landed) {
+        const dropElapsed = (now - dungeonDropStartTime) / 1000;
+        const t = Math.min(1, dropElapsed / DUNGEON_DROP_DURATION);
+        // Smooth accelerating 5-second drop while spinning
+        dungeonLanding.fallHeight = Math.round(260 * (1 - t * t));
+        dungeonLanding.spinAngle = Math.floor(dropElapsed * 14) * (Math.PI / 4);
+
+        if (t >= 1) {
+          dungeonLanding.landed = true;
+          dungeonLanding.fallHeight = 0;
+          dungeonLanding.spinAngle = 0;
+          dungeonLanding.impactShake = 2.8;
+          dungeonLanding.landTime = now;
+          soundFX.land();
+        }
+      } else if (dungeonLanding.impactShake > 0) {
+        const sinceLand = (now - dungeonLanding.landTime) / 1000;
+        dungeonLanding.impactShake = sinceLand < 0.22 ? 2.8 * (1 - sinceLand / 0.22) : 0;
+      }
+
       tickDialogue(now);
-      renderer.renderDungeon(dungeonWorld, dialogue, now);
+      renderer.renderDungeon(dungeonWorld, dungeonLanding, dialogue, now);
     }
 
     requestAnimationFrame(loop);
