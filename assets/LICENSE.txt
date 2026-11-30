@@ -1,0 +1,37 @@
+====================================================================
+                        TERMS OF USE / LICENCIA
+====================================================================
+
+[ENGLISH]
+
+License: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication.
+
+You are free to:
+- Use these assets in any personal or commercial projects (games, apps, videos, etc.).
+- Modify, adapt, or edit the assets to fit your project needs.
+- Use them in both free and paid projects without paying royalties.
+
+Restrictions:
+- You MAY NOT resell, relicense, or redistribute these raw asset files/tilesets on their own, as standalones, or as part of another asset pack.
+
+Attribution:
+- Credit is appreciated but NOT required (e.g., "Art by LUEM - https://luem.itch.io/").
+
+--------------------------------------------------------------------
+
+[ESPAÑOL]
+
+Licencia: CC0 1.0 Universal (CC0 1.0) Dedicación de Dominio Público.
+
+Tenés derecho a:
+- Usar estos assets en cualquier proyecto personal o comercial (juegos, apps, videos, etc.).
+- Modificar, adaptar o editar los assets según las necesidades de tu proyecto.
+- Utilizarlos en proyectos gratuitos y comerciales sin pagar regalías.
+
+Restricciones:
+- NO podés revender, re-licenciar o redistribuir estos archivos de assets/tilesets en su estado original, de forma independiente, ni como parte de otro paquete de assets.
+
+Atribución:
+- La atribución o créditos se agradecen pero NO son obligatorios (ejemplo: "Arte por LUEM - https://luem.itch.io/").
+
+====================================================================

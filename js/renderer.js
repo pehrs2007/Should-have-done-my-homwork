@@ -1,0 +1,700 @@
+// Pure Pixel-Art 2.5D Isometric Renderer:
+// Consistent camera pixel scale across Chess -> Collapse/Fall -> Open World,
+// spinning hero pawn follow, pixel shadow, and adaptive pixel-art dialogue box.
+(function (Skak) {
+  const { PixelFont } = Skak;
+
+  const TILE_W = 16;
+  const TILE_H = 16;
+  const STEP_X = 7;
+  const STEP_Y = 4;
+
+  // Reference dimensions for computing the locked integer pixel scale
+  const REF_CHESS_W = 130;
+  const REF_CHESS_H = 98;
+
+  // Exact top-face diamond mask from assets/Dimensions.txt (16x16)
+  const TILE_HITMASK = [
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0],
+    [0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,0],
+    [0,0,1,1,1,1,1,1,1,1,1,1,1,1,0,0],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [0,0,1,1,1,1,1,1,1,1,1,1,1,1,0,0],
+    [0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,0],
+    [0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  ];
+
+  // Exact pixel bounding boxes in Pieces_white.png and Pieces_black.png (60x30)
+  const PIECE_SPRITES = {
+    r: { sx: 2,  sy: 11, sw: 8,  sh: 13, cx: 4 },
+    n: { sx: 11, sy: 10, sw: 9,  sh: 14, cx: 4 },
+    b: { sx: 20, sy: 9,  sw: 8,  sh: 15, cx: 4 },
+    k: { sx: 29, sy: 4,  sw: 10, sh: 20, cx: 5 },
+    q: { sx: 40, sy: 6,  sw: 10, sh: 18, cx: 5 },
+    p: { sx: 51, sy: 13, sw: 8,  sh: 11, cx: 4 },
+  };
+
+  const ASSET_PATHS = {
+    white: 'assets/white.png',
+    black: 'assets/black.png',
+    grass: 'assets/grass.png',
+    sand: 'assets/sand.png',
+    water: 'assets/water.png',
+    piecesWhite: 'assets/Pieces/Pieces_white.png',
+    piecesBlack: 'assets/Pieces/Pieces_black.png',
+  };
+
+  class IsometricRenderer {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+
+      this.bufW = REF_CHESS_W;
+      this.bufH = REF_CHESS_H;
+      this.buf = document.createElement('canvas');
+      this.buf.width = this.bufW;
+      this.buf.height = this.bufH;
+      this.bctx = this.buf.getContext('2d');
+      this.bctx.imageSmoothingEnabled = false;
+
+      // Cache of pre-baked 16x16 tinted tile canvases (key: "tileName|tintColor")
+      this.tintedTileCache = new Map();
+
+      // Scratch canvas for pixel-exact piece tinting
+      this.pieceBuf = document.createElement('canvas');
+      this.pieceBuf.width = 16;
+      this.pieceBuf.height = 24;
+      this.pctx = this.pieceBuf.getContext('2d');
+      this.pctx.imageSmoothingEnabled = false;
+
+      this.images = {};
+      this.loaded = false;
+
+      this.rotation = 0;
+      this.scale = 5;
+      this.offsetX = 0;
+      this.offsetY = 0;
+
+      // Chess interaction state
+      this.hoverSquare = null;
+      this.selectedSquare = null;
+      this.legalMoves = [];
+      this.lastMove = null;
+      this.checkSquare = null;
+      this.activeAnim = null;
+
+      // Open-world hover state
+      this.hoverWorldTile = null;
+    }
+
+    async loadAssets() {
+      const entries = Object.entries(ASSET_PATHS);
+      await Promise.all(
+        entries.map(
+          ([key, src]) =>
+            new Promise((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => {
+                this.images[key] = img;
+                resolve();
+              };
+              img.onerror = () => reject(new Error(`Failed to load ${src}`));
+              img.src = src;
+            })
+        )
+      );
+      this.loaded = true;
+      this.resize();
+    }
+
+    boardToVisual(r, c) {
+      switch (this.rotation) {
+        case 1: return { vr: c, vc: 7 - r };
+        case 2: return { vr: 7 - r, vc: 7 - c };
+        case 3: return { vr: 7 - c, vc: r };
+        default: return { vr: r, vc: c };
+      }
+    }
+
+    visualToBoard(vr, vc) {
+      switch (this.rotation) {
+        case 1: return { r: 7 - vc, c: vr };
+        case 2: return { r: 7 - vr, c: 7 - vc };
+        case 3: return { r: vc, c: 7 - vr };
+        default: return { r: vr, c: vc };
+      }
+    }
+
+    // Center the 8x8 chessboard in the current full-viewport native buffer
+    visualToNative(vr, vc) {
+      const originX = Math.floor((this.bufW - TILE_W) / 2);
+      const originY = Math.floor(this.bufH / 2) - 7 * STEP_Y - Math.floor(TILE_H / 2) + 4;
+      return {
+        x: originX + (vc - vr) * STEP_X,
+        y: originY + (vc + vr) * STEP_Y,
+      };
+    }
+
+    worldToNative(wr, wc, camR, camC, zOff = 0) {
+      const dr = wr - camR;
+      const dc = wc - camC;
+      const centerX = Math.floor(this.bufW / 2) - Math.floor(TILE_W / 2);
+      const centerY = Math.floor(this.bufH / 2) - Math.floor(TILE_H / 2);
+      return {
+        x: Math.round(centerX + (dc - dr) * STEP_X),
+        y: Math.round(centerY + (dc + dr) * STEP_Y + zOff),
+      };
+    }
+
+    // Locked integer pixel scale across ALL phases so camera never zooms out!
+    resize() {
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = window.innerWidth;
+      const cssH = window.innerHeight;
+
+      this.canvas.width = Math.floor(cssW * dpr);
+      this.canvas.height = Math.floor(cssH * dpr);
+      this.canvas.style.width = `${cssW}px`;
+      this.canvas.style.height = `${cssH}px`;
+
+      const rawScale = Math.min((cssW * 0.94) / REF_CHESS_W, (cssH * 0.94) / REF_CHESS_H);
+      this.scale = Math.max(1, Math.floor(rawScale));
+
+      // Native buffer fills the entire viewport at this exact locked pixel scale
+      const newW = Math.ceil(cssW / this.scale);
+      const newH = Math.ceil(cssH / this.scale);
+      if (this.bufW !== newW || this.bufH !== newH) {
+        this.bufW = newW;
+        this.bufH = newH;
+        this.buf.width = newW;
+        this.buf.height = newH;
+        this.bctx.imageSmoothingEnabled = false;
+      }
+
+      this.offsetX = Math.floor((cssW - this.bufW * this.scale) / 2);
+      this.offsetY = Math.floor((cssH - this.bufH * this.scale) / 2);
+    }
+
+    hitTestChess(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      const nx = Math.floor((clientX - rect.left - this.offsetX) / this.scale);
+      const ny = Math.floor((clientY - rect.top - this.offsetY) / this.scale);
+
+      for (let sum = 14; sum >= 0; sum--) {
+        for (let vr = 0; vr < 8; vr++) {
+          const vc = sum - vr;
+          if (vc < 0 || vc > 7) continue;
+          const pos = this.visualToNative(vr, vc);
+          const lx = nx - pos.x;
+          const ly = ny - pos.y;
+          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H) {
+            if (TILE_HITMASK[ly][lx] === 1) {
+              return this.visualToBoard(vr, vc);
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    hitTestWorld(clientX, clientY, world) {
+      const rect = this.canvas.getBoundingClientRect();
+      const nx = Math.floor((clientX - rect.left - this.offsetX) / this.scale);
+      const ny = Math.floor((clientY - rect.top - this.offsetY) / this.scale);
+
+      const baseR = Math.round(world.camR);
+      const baseC = Math.round(world.camC);
+      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
+
+      for (let sum = (baseR + baseC + radius * 2); sum >= (baseR + baseC - radius * 2); sum--) {
+        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+          const wc = sum - wr;
+          if (wc < baseC - radius || wc > baseC + radius) continue;
+          const type = world.getTile(wr, wc);
+          const zOff = type === 'water' ? 2 : type === 'sand' ? 1 : 0;
+          const pos = this.worldToNative(wr, wc, world.camR, world.camC, zOff);
+          const lx = nx - pos.x;
+          const ly = ny - pos.y;
+          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H) {
+            if (TILE_HITMASK[ly][lx] === 1) {
+              return { r: wr, c: wc };
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    startMoveAnimation(piece, from, to, duration = 160) {
+      this.activeAnim = {
+        piece: { ...piece },
+        from: { ...from },
+        to: { ...to },
+        startTime: performance.now(),
+        duration,
+      };
+    }
+
+    _getTintedTileCanvas(tileKey, tintColor) {
+      const cacheKey = `${tileKey}|${tintColor}`;
+      let cached = this.tintedTileCache.get(cacheKey);
+      if (cached) return cached;
+
+      const c = document.createElement('canvas');
+      c.width = TILE_W;
+      c.height = TILE_H;
+      const tctx = c.getContext('2d');
+      tctx.imageSmoothingEnabled = false;
+      tctx.drawImage(this.images[tileKey], 0, 0);
+
+      tctx.globalCompositeOperation = 'source-atop';
+      tctx.fillStyle = tintColor;
+      for (let y = 0; y < TILE_H; y++) {
+        for (let x = 0; x < TILE_W; x++) {
+          if (TILE_HITMASK[y][x] === 1) {
+            tctx.fillRect(x, y, 1, 1);
+          }
+        }
+      }
+      tctx.globalCompositeOperation = 'source-over';
+
+      this.tintedTileCache.set(cacheKey, c);
+      return c;
+    }
+
+    _drawTintedTile(tileKey, natX, natY, tintColor) {
+      if (!tintColor) {
+        this.bctx.drawImage(this.images[tileKey], natX, natY);
+        return;
+      }
+      const cached = this._getTintedTileCanvas(tileKey, tintColor);
+      this.bctx.drawImage(cached, natX, natY);
+    }
+
+    // Pure pixel-art ground shadow (strictly 1x1 native pixels)
+    _drawPixelShadow(natX, natY, heightPx = 0) {
+      const bctx = this.bctx;
+      const cx = Math.round(natX + 8);
+      const cy = Math.round(natY + 8);
+      bctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+
+      if (heightPx > 32) {
+        // High in the sky: tiny 2x1 shadow
+        bctx.fillRect(cx - 1, cy, 2, 1);
+      } else if (heightPx > 14) {
+        // Mid-air: 4x2 pixel shadow
+        bctx.fillRect(cx - 1, cy - 1, 2, 1);
+        bctx.fillRect(cx - 2, cy, 4, 1);
+      } else if (heightPx > 2) {
+        // Hopping: 4x3 pixel shadow
+        bctx.fillRect(cx - 1, cy - 1, 2, 1);
+        bctx.fillRect(cx - 2, cy, 4, 1);
+        bctx.fillRect(cx - 1, cy + 1, 2, 1);
+      } else {
+        // Grounded: full 6x3 crisp pixel-art diamond shadow
+        bctx.fillRect(cx - 2, cy - 1, 4, 1);
+        bctx.fillRect(cx - 3, cy, 6, 1);
+        bctx.fillRect(cx - 2, cy + 1, 4, 1);
+      }
+    }
+
+    _drawPieceSprite(piece, natX, natY, liftPx = 0, tintColor = null, spinAngle = 0) {
+      const sheet = piece.color === 'w' ? this.images.piecesWhite : this.images.piecesBlack;
+      const sp = PIECE_SPRITES[piece.type];
+      if (!sheet || !sp) return;
+
+      const drawX = Math.round(natX + 8 - sp.cx);
+      const drawY = Math.round(natY + 9 - sp.sh - liftPx);
+
+      if (spinAngle !== 0) {
+        const bctx = this.bctx;
+        bctx.save();
+        bctx.imageSmoothingEnabled = false;
+        const pivotX = Math.round(drawX + sp.sw / 2);
+        const pivotY = Math.round(drawY + sp.sh / 2);
+        bctx.translate(pivotX, pivotY);
+        bctx.rotate(spinAngle);
+        bctx.drawImage(
+          sheet,
+          sp.sx,
+          sp.sy,
+          sp.sw,
+          sp.sh,
+          -Math.floor(sp.sw / 2),
+          -Math.floor(sp.sh / 2),
+          sp.sw,
+          sp.sh
+        );
+        bctx.restore();
+        return;
+      }
+
+      if (!tintColor) {
+        this.bctx.drawImage(sheet, sp.sx, sp.sy, sp.sw, sp.sh, drawX, drawY, sp.sw, sp.sh);
+        return;
+      }
+
+      const pctx = this.pctx;
+      pctx.globalCompositeOperation = 'source-over';
+      pctx.clearRect(0, 0, 16, 24);
+      pctx.drawImage(sheet, sp.sx, sp.sy, sp.sw, sp.sh, 0, 0, sp.sw, sp.sh);
+      pctx.globalCompositeOperation = 'source-atop';
+      pctx.fillStyle = tintColor;
+      pctx.fillRect(0, 0, sp.sw, sp.sh);
+      pctx.globalCompositeOperation = 'source-over';
+
+      this.bctx.drawImage(this.pieceBuf, 0, 0, sp.sw, sp.sh, drawX, drawY, sp.sw, sp.sh);
+    }
+
+    _blitToDisplay(shakeX = 0, shakeY = 0, flashAlpha = 0) {
+      const ctx = this.ctx;
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = this.canvas.width / dpr;
+      const cssH = this.canvas.height / dpr;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, cssW, cssH);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        this.buf,
+        0,
+        0,
+        this.bufW,
+        this.bufH,
+        this.offsetX + shakeX * this.scale,
+        this.offsetY + shakeY * this.scale,
+        this.bufW * this.scale,
+        this.bufH * this.scale
+      );
+
+      if (flashAlpha > 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, flashAlpha)})`;
+        ctx.fillRect(0, 0, cssW, cssH);
+      }
+      ctx.restore();
+    }
+
+    renderChess(engine, now = performance.now()) {
+      if (!this.loaded) return;
+
+      const bctx = this.bctx;
+      bctx.clearRect(0, 0, this.bufW, this.bufH);
+      bctx.imageSmoothingEnabled = false;
+
+      const legalMap = new Map();
+      for (const m of this.legalMoves) {
+        const key = `${m.to.r},${m.to.c}`;
+        if (!legalMap.has(key)) legalMap.set(key, m);
+      }
+
+      let anim = this.activeAnim;
+      let animT = 0;
+      if (anim) {
+        animT = Math.min(1, (now - anim.startTime) / anim.duration);
+        if (animT >= 1) {
+          this.activeAnim = null;
+          anim = null;
+        }
+      }
+
+      for (let sum = 0; sum <= 14; sum++) {
+        for (let vr = 0; vr < 8; vr++) {
+          const vc = sum - vr;
+          if (vc < 0 || vc > 7) continue;
+
+          const { r, c } = this.visualToBoard(vr, vc);
+          const tileKey = (r + c) % 2 === 0 ? 'white' : 'black';
+          const pos = this.visualToNative(vr, vc);
+
+          const isSelected =
+            this.selectedSquare && this.selectedSquare.r === r && this.selectedSquare.c === c;
+          const isHover =
+            this.hoverSquare && this.hoverSquare.r === r && this.hoverSquare.c === c;
+          const isLast =
+            this.lastMove &&
+            ((this.lastMove.from.r === r && this.lastMove.from.c === c) ||
+              (this.lastMove.to.r === r && this.lastMove.to.c === c));
+          const isCheck =
+            this.checkSquare && this.checkSquare.r === r && this.checkSquare.c === c;
+          const legalMove = legalMap.get(`${r},${c}`);
+
+          let tint = null;
+          if (isSelected) {
+            tint = 'rgba(56, 189, 248, 0.55)';
+          } else if (isCheck) {
+            tint = 'rgba(239, 68, 68, 0.62)';
+          } else if (legalMove) {
+            if (legalMove.captured) {
+              tint = isHover ? 'rgba(252, 165, 165, 0.7)' : 'rgba(239, 68, 68, 0.48)';
+            } else {
+              tint = isHover ? 'rgba(125, 211, 252, 0.58)' : 'rgba(56, 189, 248, 0.34)';
+            }
+          } else if (isHover) {
+            tint = 'rgba(148, 197, 255, 0.32)';
+          } else if (isLast) {
+            tint = 'rgba(250, 204, 21, 0.28)';
+          }
+
+          this._drawTintedTile(tileKey, pos.x, pos.y, tint);
+        }
+      }
+
+      for (let sum = 0; sum <= 14; sum++) {
+        for (let vr = 0; vr < 8; vr++) {
+          const vc = sum - vr;
+          if (vc < 0 || vc > 7) continue;
+
+          const { r, c } = this.visualToBoard(vr, vc);
+          if (anim && anim.to.r === r && anim.to.c === c) continue;
+
+          const piece = engine.board[r][c];
+          if (!piece) continue;
+
+          const pos = this.visualToNative(vr, vc);
+          const isSelected =
+            this.selectedSquare && this.selectedSquare.r === r && this.selectedSquare.c === c;
+          const isHover =
+            this.hoverSquare && this.hoverSquare.r === r && this.hoverSquare.c === c;
+
+          let pieceTint = null;
+          if (isSelected) {
+            pieceTint = 'rgba(125, 211, 252, 0.35)';
+          } else if (isHover && piece.color === engine.turn) {
+            pieceTint = 'rgba(255, 255, 255, 0.18)';
+          }
+
+          this._drawPieceSprite(piece, pos.x, pos.y, 0, pieceTint);
+        }
+      }
+
+      if (anim) {
+        const ease = 1 - Math.pow(1 - animT, 3);
+        const vFrom = this.boardToVisual(anim.from.r, anim.from.c);
+        const vTo = this.boardToVisual(anim.to.r, anim.to.c);
+        const pFrom = this.visualToNative(vFrom.vr, vFrom.vc);
+        const pTo = this.visualToNative(vTo.vr, vTo.vc);
+
+        const curX = Math.round(pFrom.x + (pTo.x - pFrom.x) * ease);
+        const curY = Math.round(pFrom.y + (pTo.y - pFrom.y) * ease);
+        const arcLift = Math.round(Math.sin(animT * Math.PI) * 4);
+
+        this._drawPieceSprite(anim.piece, curX, curY, arcLift, null);
+      }
+
+      this._blitToDisplay(0, 0, 0);
+    }
+
+    // Collapse sequence: camera smoothly follows the hero pawn as it falls and spins!
+    renderCollapse(collapse, now) {
+      if (!this.loaded) return;
+
+      const bctx = this.bctx;
+      bctx.clearRect(0, 0, this.bufW, this.bufH);
+      bctx.imageSmoothingEnabled = false;
+
+      const elapsed = (now - collapse.startTime) / 1000;
+      const hero = collapse.hero;
+
+      // Compute hero pawn's world position as it falls
+      const heroFallT = Math.max(0, elapsed - hero.delay);
+      const heroBasePos = this.visualToNative(hero.vr, hero.vc);
+      const heroYDrop = heroFallT > 0 ? 0.5 * 115 * heroFallT * heroFallT : 0;
+
+      // Smoothly pan camera to center on the falling hero pawn (same pixel scale, zero zoom!)
+      const targetCenterX = Math.floor(this.bufW / 2) - 8;
+      const targetCenterY = Math.floor(this.bufH / 2) - 8;
+      const followBlend = Math.min(1, heroFallT / 0.45);
+      const camOffsetX = Math.round((targetCenterX - heroBasePos.x) * followBlend);
+      const camOffsetY = Math.round(
+        (targetCenterY - (heroBasePos.y + heroYDrop)) * followBlend - heroYDrop * (1 - followBlend)
+      );
+
+      // Draw falling tiles in Painter's Order (shifted by camera following hero pawn)
+      for (const item of collapse.tiles) {
+        const fallT = Math.max(0, elapsed - item.delay);
+        const yDrop = fallT > 0 ? Math.round(0.5 * item.gravity * fallT * fallT) : 0;
+        const xDrift = fallT > 0 ? Math.round(item.vx * fallT) : 0;
+        const pos = this.visualToNative(item.vr, item.vc);
+        const tx = pos.x + xDrift + camOffsetX;
+        const ty = pos.y + yDrop + camOffsetY;
+        if (ty > this.bufH + 24 || ty < -24) continue;
+
+        const tileImg = (item.r + item.c) % 2 === 0 ? this.images.white : this.images.black;
+        bctx.drawImage(tileImg, tx, ty);
+      }
+
+      // Draw other falling pieces in Painter's Order
+      for (const item of collapse.tiles) {
+        if (!item.piece || item.isHero) continue;
+        const fallT = Math.max(0, elapsed - item.delay);
+        const yDrop = fallT > 0 ? Math.round(0.5 * item.gravity * fallT * fallT) : 0;
+        const xDrift = fallT > 0 ? Math.round(item.vx * fallT) : 0;
+        const pos = this.visualToNative(item.vr, item.vc);
+        const tx = pos.x + xDrift + camOffsetX;
+        const ty = pos.y + yDrop + camOffsetY;
+        if (ty > this.bufH + 28 || ty < -28) continue;
+
+        this._drawPieceSprite(item.piece, tx, ty, 0, null, 0);
+      }
+
+      // Draw hero white pawn on top, spinning once it starts falling!
+      const heroX = heroBasePos.x + camOffsetX;
+      const heroY = Math.round(heroBasePos.y + heroYDrop + camOffsetY);
+      const spinAngle =
+        heroFallT > 0 ? Math.floor(heroFallT * 14) * (Math.PI / 4) : 0;
+      this._drawPieceSprite({ type: 'p', color: 'w' }, heroX, heroY, 0, null, spinAngle);
+
+      // Screen shake during quake & crumble
+      let shakeX = 0;
+      let shakeY = 0;
+      if (elapsed < 2.6) {
+        const mag = elapsed < 0.85 ? 1 + (elapsed / 0.85) * 2.2 : Math.max(0.5, 3.2 - (elapsed - 0.85) * 1.4);
+        shakeX = Math.round((Math.random() * 2 - 1) * mag);
+        shakeY = Math.round((Math.random() * 2 - 1) * mag);
+      }
+
+      // Flash white ramp between 2.65s and 3.3s
+      let flashAlpha = 0;
+      if (elapsed >= 2.65) {
+        flashAlpha = Math.min(1, (elapsed - 2.65) / 0.65);
+      }
+
+      this._blitToDisplay(shakeX, shakeY, flashAlpha);
+    }
+
+    _drawPixelDialogueBox(dialogue, now) {
+      const bctx = this.bctx;
+      const marginX = 6;
+      const boxW = Math.min(this.bufW - marginX * 2, 224);
+      const boxX = Math.floor((this.bufW - boxW) / 2);
+      const maxChars = Math.max(18, Math.floor((boxW - 14) / 5));
+      const lines = PixelFont.wrapText(dialogue.text, maxChars);
+      const boxH = lines.length * 8 + 12;
+      const boxY = this.bufH - boxH - 6;
+
+      // Pure pixel-art RPG box
+      bctx.fillStyle = '#0a0e18';
+      bctx.fillRect(boxX, boxY, boxW, boxH);
+
+      bctx.fillStyle = '#e2e8f0';
+      bctx.fillRect(boxX, boxY, boxW, 1);
+      bctx.fillRect(boxX, boxY + boxH - 1, boxW, 1);
+      bctx.fillRect(boxX, boxY, 1, boxH);
+      bctx.fillRect(boxX + boxW - 1, boxY, 1, boxH);
+
+      bctx.fillStyle = '#475569';
+      bctx.fillRect(boxX + 2, boxY + 2, boxW - 4, 1);
+      bctx.fillRect(boxX + 2, boxY + boxH - 3, boxW - 4, 1);
+      bctx.fillRect(boxX + 2, boxY + 2, 1, boxH - 4);
+      bctx.fillRect(boxX + boxW - 3, boxY + 2, 1, boxH - 4);
+
+      PixelFont.drawPixelText(
+        bctx,
+        dialogue.text,
+        boxX + 7,
+        boxY + 6,
+        '#f1f5f9',
+        maxChars,
+        dialogue.visibleChars
+      );
+
+      if (dialogue.visibleChars >= dialogue.text.length && Math.floor(now / 420) % 2 === 0) {
+        const ax = boxX + boxW - 10;
+        const ay = boxY + boxH - 8;
+        bctx.fillStyle = '#facc15';
+        bctx.fillRect(ax, ay, 5, 1);
+        bctx.fillRect(ax + 1, ay + 1, 3, 1);
+        bctx.fillRect(ax + 2, ay + 2, 1, 1);
+      }
+    }
+
+    renderWorld(world, landingState, dialogue, flashAlpha, now) {
+      if (!this.loaded) return;
+
+      const { curR, curC, hop } = world.update(now);
+
+      const bctx = this.bctx;
+      bctx.fillStyle = '#0d1526';
+      bctx.fillRect(0, 0, this.bufW, this.bufH);
+      bctx.imageSmoothingEnabled = false;
+
+      const baseR = Math.round(world.camR);
+      const baseC = Math.round(world.camC);
+      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 2;
+
+      // 1. Draw open-world terrain tiles in Painter's Order (fills full viewport at locked chess scale!)
+      for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
+        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+          const wc = sum - wr;
+          if (wc < baseC - radius || wc > baseC + radius) continue;
+
+          const type = world.getTile(wr, wc);
+          const wave = type === 'water' ? Math.round(Math.sin(now * 0.0028 + wr * 0.75 + wc * 0.55) * 0.85) : 0;
+          const zOff = type === 'water' ? 2 + wave : type === 'sand' ? 1 : 0;
+          const pos = this.worldToNative(wr, wc, world.camR, world.camC, zOff);
+
+          if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
+            continue;
+          }
+
+          let tint = null;
+          if (
+            landingState.landed &&
+            !dialogue.active &&
+            this.hoverWorldTile &&
+            this.hoverWorldTile.r === wr &&
+            this.hoverWorldTile.c === wc &&
+            world.isAdjacentOrthogonal(wr, wc) &&
+            world.isWalkable(wr, wc)
+          ) {
+            tint = 'rgba(255, 255, 255, 0.35)';
+          } else if (((wr + wc) & 1) !== 0) {
+            // Subtle checkerboard darkening echoing the chessboard grid
+            tint = 'rgba(0, 0, 0, 0.09)';
+          }
+
+          this._drawTintedTile(type, pos.x, pos.y, tint);
+        }
+      }
+
+      // 2. Draw pixel shadow + single white pawn (still falling & spinning until it lands!)
+      const pawnTileType = world.getTile(Math.round(curR), Math.round(curC));
+      const pawnZ = pawnTileType === 'sand' ? 1 : 0;
+      const pawnPos = this.worldToNative(curR, curC, world.camR, world.camC, pawnZ);
+
+      const totalHeight = landingState.landed ? hop : landingState.fallHeight;
+      const spinAngle = landingState.landed ? 0 : landingState.spinAngle;
+
+      this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+      this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+
+      // 3. Pixel-art dialogue box (appears after the pawn lands)
+      if (dialogue.active) {
+        this._drawPixelDialogueBox(dialogue, now);
+      }
+
+      // Brief impact shake on landing
+      let shakeX = 0;
+      let shakeY = 0;
+      if (landingState.impactShake > 0) {
+        shakeX = Math.round((Math.random() * 2 - 1) * landingState.impactShake);
+        shakeY = Math.round((Math.random() * 2 - 1) * landingState.impactShake);
+      }
+
+      this._blitToDisplay(shakeX, shakeY, flashAlpha);
+    }
+  }
+
+  Skak.PIECE_SPRITES = PIECE_SPRITES;
+  Skak.IsometricRenderer = IsometricRenderer;
+})(window.Skak = window.Skak || {});

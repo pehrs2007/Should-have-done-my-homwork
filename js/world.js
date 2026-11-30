@@ -1,0 +1,137 @@
+// Procedural isometric open world with grass, sand, and water tiles + single pawn movement
+(function (Skak) {
+  // Deterministic 2D hash -> [0, 1)
+  function hash2D(ix, iy, seed) {
+    let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function smoothNoise(x, y, seed) {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+
+    const a = hash2D(ix, iy, seed);
+    const b = hash2D(ix + 1, iy, seed);
+    const c = hash2D(ix, iy + 1, seed);
+    const d = hash2D(ix + 1, iy + 1, seed);
+
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  }
+
+  function fbm(x, y, seed) {
+    let val = 0;
+    let amp = 0.55;
+    let freq = 0.14;
+    for (let o = 0; o < 3; o++) {
+      val += smoothNoise(x * freq, y * freq, seed + o * 97) * amp;
+      freq *= 2.1;
+      amp *= 0.45;
+    }
+    return val;
+  }
+
+  class OpenWorld {
+    constructor(seed = 1321) {
+      this.seed = seed;
+      this.cache = new Map();
+      // Pawn grid coordinates in infinite world
+      this.pawn = { r: 0, c: 0 };
+      // Smoothly interpolated visual pawn position
+      this.anim = null;
+      // Camera tracks pawn smoothly in grid space
+      this.camR = 0;
+      this.camC = 0;
+    }
+
+    reset(seed = Math.floor(Math.random() * 100000)) {
+      this.seed = seed;
+      this.cache.clear();
+      this.pawn = { r: 0, c: 0 };
+      this.anim = null;
+      this.camR = 0;
+      this.camC = 0;
+    }
+
+    getTile(r, c) {
+      const key = `${r},${c}`;
+      if (this.cache.has(key)) return this.cache.get(key);
+
+      let elev = fbm(r, c, this.seed);
+      // Gentle dry-land bias near spawn (0, 0) so the pawn always starts on solid grass
+      const dist = Math.hypot(r, c);
+      if (dist < 5) {
+        elev += (1 - dist / 5) * 0.35;
+      }
+
+      let type = 'grass';
+      if (elev < 0.35) type = 'water';
+      else if (elev < 0.44) type = 'sand';
+      else type = 'grass';
+
+      this.cache.set(key, type);
+      return type;
+    }
+
+    isWalkable(r, c) {
+      return this.getTile(r, c) !== 'water';
+    }
+
+    // Orthogonal (non-diagonal) neighbors only: N, S, E, W
+    isAdjacentOrthogonal(r, c) {
+      const dr = Math.abs(r - this.pawn.r);
+      const dc = Math.abs(c - this.pawn.c);
+      return dr + dc === 1;
+    }
+
+    tryStep(dr, dc) {
+      // Strictly forbid diagonals
+      if (Math.abs(dr) + Math.abs(dc) !== 1) return false;
+      if (this.anim) return false;
+
+      const nr = this.pawn.r + dr;
+      const nc = this.pawn.c + dc;
+      if (!this.isWalkable(nr, nc)) return false;
+
+      this.anim = {
+        fromR: this.pawn.r,
+        fromC: this.pawn.c,
+        toR: nr,
+        toC: nc,
+        startTime: performance.now(),
+        duration: 135,
+      };
+      this.pawn.r = nr;
+      this.pawn.c = nc;
+      return true;
+    }
+
+    update(now) {
+      let curR = this.pawn.r;
+      let curC = this.pawn.c;
+      let hop = 0;
+
+      if (this.anim) {
+        const t = Math.min(1, (now - this.anim.startTime) / this.anim.duration);
+        const ease = 1 - Math.pow(1 - t, 2);
+        curR = this.anim.fromR + (this.anim.toR - this.anim.fromR) * ease;
+        curC = this.anim.fromC + (this.anim.toC - this.anim.fromC) * ease;
+        hop = Math.round(Math.sin(t * Math.PI) * 3);
+        if (t >= 1) this.anim = null;
+      }
+
+      // Smooth camera follow
+      this.camR += (curR - this.camR) * 0.18;
+      this.camC += (curC - this.camC) * 0.18;
+
+      return { curR, curC, hop };
+    }
+  }
+
+  Skak.OpenWorld = OpenWorld;
+})(window.Skak = window.Skak || {});
