@@ -2,25 +2,29 @@
 // Chess -> (after 7 moves) Quake & Crumble -> Follow Spinning Hero Pawn -> Flash White ->
 // Pawn Falls & Spins into Open World -> Lands with Pixel Shadow -> Pixel Dialogue -> Explore
 (function (Skak) {
-  const { ChessEngine, chooseAIMove, IsometricRenderer, OpenWorld, soundFX } = Skak;
+  const { ChessEngine, chooseAIMove, IsometricRenderer, OpenWorld, DungeonWorld, soundFX } = Skak;
 
   const DIALOGUE_TEXT =
     'Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost';
   const GATE_DIALOGUE_TEXT = 'Abandon all hope, ye who enter here';
+  const DUNGEON_INTRO_TEXT =
+    'observe the shades of those who lived such undistinguished lives that they are refused entry either to Heaven or to Hell. Racing after a banner that never comes to a stop, these cowardly souls are repeatedly stung by flies and wasps, their blood and tears becoming food for the worms at their feet';
   const TRIGGER_MOVES = 12;
   const STORM_STEPS = 100;
   const GATE_STEPS_AFTER_THUNDER = 20;
   const CHEAT_CODE = 'virgil';
   const STORM_CHEAT = 'storm';
   const GATE_CHEAT = 'gate';
+  const HELL_CHEAT = 'hell';
   let cheatBuffer = '';
 
   const engine = new ChessEngine();
   const canvas = document.getElementById('board-canvas');
   const renderer = new IsometricRenderer(canvas);
   const world = new OpenWorld(1321);
+  const dungeonWorld = new DungeonWorld(1321);
 
-  // Phases: 'chess' | 'collapse' | 'world'
+  // Phases: 'chess' | 'collapse' | 'world' | 'dungeonIntro' | 'dungeon'
   let phase = 'chess';
   let mode = 'ai';
   const aiColor = 'b';
@@ -43,8 +47,11 @@
   const dialogue = {
     active: false,
     text: DIALOGUE_TEXT,
+    page: 0,
+    centered: false,
     visibleChars: 0,
     lastCharTime: 0,
+    onComplete: null,
   };
 
   // Storm state (begins after walking 100 tiles in the open world)
@@ -64,11 +71,26 @@
 
   let gateDialogueShown = false;
 
-  function openDialogue(text, now = performance.now(), delayMs = 120) {
+  function openDialogue(text, now = performance.now(), delayMs = 120, centered = false, onComplete = null) {
     dialogue.text = text;
+    dialogue.page = 0;
+    dialogue.centered = centered;
     dialogue.active = true;
     dialogue.visibleChars = 0;
     dialogue.lastCharTime = now + delayMs;
+    dialogue.onComplete = onComplete;
+  }
+
+  function enterDungeonSequence(now = performance.now()) {
+    resetStorm();
+    clearSelection();
+    renderer.hoverWorldTile = null;
+    dungeonWorld.generate(1321);
+    phase = 'dungeonIntro';
+    soundFX.thunder();
+    openDialogue(DUNGEON_INTRO_TEXT, now, 220, true, () => {
+      phase = 'dungeon';
+    });
   }
 
   function spawnGateOutOfBounds(forceRelocate = false) {
@@ -406,11 +428,29 @@
 
   function advanceOrCloseDialogue() {
     if (!dialogue.active) return;
-    if (dialogue.visibleChars < dialogue.text.length) {
-      dialogue.visibleChars = dialogue.text.length;
+    const info = renderer.getDialoguePageInfo(dialogue.text, dialogue.centered);
+    const pageText = info.pages[Math.min(dialogue.page, info.pages.length - 1)] || '';
+
+    if (dialogue.visibleChars < pageText.length) {
+      dialogue.visibleChars = pageText.length;
+    } else if (dialogue.page + 1 < info.pages.length) {
+      dialogue.page++;
+      dialogue.visibleChars = 0;
+      dialogue.lastCharTime = performance.now() + 80;
     } else {
       dialogue.active = false;
+      const cb = dialogue.onComplete;
+      dialogue.onComplete = null;
+      if (cb) cb();
     }
+  }
+
+  function checkGateEntry() {
+    if (world.gate && world.pawn.r === world.gate.r && world.pawn.c === world.gate.c) {
+      enterDungeonSequence(performance.now());
+      return true;
+    }
+    return false;
   }
 
   function handleWorldClick(tile) {
@@ -425,6 +465,23 @@
       const dr = tile.r - world.pawn.r;
       const dc = tile.c - world.pawn.c;
       if (world.tryStep(dr, dc)) {
+        soundFX.step();
+        checkGateEntry();
+      }
+    }
+  }
+
+  function handleDungeonClick(tile) {
+    if (dialogue.active) {
+      advanceOrCloseDialogue();
+      return;
+    }
+    if (!tile) return;
+
+    if (dungeonWorld.isAdjacentOrthogonal(tile.r, tile.c)) {
+      const dr = tile.r - dungeonWorld.pawn.r;
+      const dc = tile.c - dungeonWorld.pawn.c;
+      if (dungeonWorld.tryStep(dr, dc)) {
         soundFX.step();
       }
     }
@@ -480,6 +537,22 @@
           tile && world.isAdjacentOrthogonal(tile.r, tile.c) && world.isWalkable(tile.r, tile.c);
         canvas.style.cursor = canStep ? 'pointer' : 'default';
       }
+    } else if (phase === 'dungeonIntro') {
+      renderer.hoverWorldTile = null;
+      canvas.style.cursor = 'pointer';
+    } else if (phase === 'dungeon') {
+      if (dialogue.active) {
+        renderer.hoverWorldTile = null;
+        canvas.style.cursor = 'pointer';
+      } else {
+        const tile = renderer.hitTestDungeon(e.clientX, e.clientY, dungeonWorld);
+        renderer.hoverWorldTile = tile;
+        const canStep =
+          tile &&
+          dungeonWorld.isAdjacentOrthogonal(tile.r, tile.c) &&
+          dungeonWorld.isWalkable(tile.r, tile.c);
+        canvas.style.cursor = canStep ? 'pointer' : 'default';
+      }
     } else {
       canvas.style.cursor = 'default';
     }
@@ -496,6 +569,10 @@
       handleChessClick(renderer.hitTestChess(e.clientX, e.clientY));
     } else if (phase === 'world') {
       handleWorldClick(renderer.hitTestWorld(e.clientX, e.clientY, world));
+    } else if (phase === 'dungeonIntro') {
+      advanceOrCloseDialogue();
+    } else if (phase === 'dungeon') {
+      handleDungeonClick(renderer.hitTestDungeon(e.clientX, e.clientY, dungeonWorld));
     }
   });
 
@@ -527,10 +604,23 @@
         world.spawnGate(world.pawn.r - 7, world.pawn.c);
         return;
       }
+      if (cheatBuffer.endsWith(HELL_CHEAT)) {
+        cheatBuffer = '';
+        enterDungeonSequence(performance.now());
+        return;
+      }
     }
 
-    if (phase === 'world') {
-      if (!landingState.landed) return;
+    if (phase === 'dungeonIntro') {
+      if (k === ' ' || k === 'enter') {
+        e.preventDefault();
+        advanceOrCloseDialogue();
+      }
+      return;
+    }
+
+    if (phase === 'world' || phase === 'dungeon') {
+      if (phase === 'world' && !landingState.landed) return;
       if (dialogue.active) {
         if (k === ' ' || k === 'enter') {
           e.preventDefault();
@@ -548,7 +638,14 @@
 
       if (dr !== 0 || dc !== 0) {
         e.preventDefault();
-        if (world.tryStep(dr, dc)) soundFX.step();
+        if (phase === 'world') {
+          if (world.tryStep(dr, dc)) {
+            soundFX.step();
+            checkGateEntry();
+          }
+        } else {
+          if (dungeonWorld.tryStep(dr, dc)) soundFX.step();
+        }
         return;
       }
     }
@@ -571,6 +668,17 @@
   });
 
   window.addEventListener('resize', () => renderer.resize());
+
+  function tickDialogue(now) {
+    if (!dialogue.active) return;
+    const info = renderer.getDialoguePageInfo(dialogue.text, dialogue.centered);
+    const pageText = info.pages[Math.min(dialogue.page, info.pages.length - 1)] || '';
+    if (dialogue.visibleChars < pageText.length && now >= dialogue.lastCharTime) {
+      dialogue.visibleChars++;
+      dialogue.lastCharTime = now + 26;
+      if (dialogue.visibleChars % 3 === 0) soundFX.textBlip();
+    }
+  }
 
   function loop(now) {
     if (phase === 'chess') {
@@ -598,7 +706,6 @@
       if (!landingState.landed) {
         const fallDuration = 1.05;
         const t = Math.min(1, worldElapsed / fallDuration);
-        // Accelerating drop into the ground
         landingState.fallHeight = Math.round(68 * (1 - t * t));
         landingState.spinAngle = Math.floor(worldElapsed * 14) * (Math.PI / 4);
 
@@ -610,7 +717,6 @@
           landingState.landTime = now;
           soundFX.land();
 
-          // Open dialogue box right after the pawn lands
           openDialogue(DIALOGUE_TEXT, now, 220);
         }
       } else if (landingState.impactShake > 0) {
@@ -618,14 +724,15 @@
         landingState.impactShake = sinceLand < 0.18 ? 2.5 * (1 - sinceLand / 0.18) : 0;
       }
 
-      if (dialogue.active && dialogue.visibleChars < dialogue.text.length && now >= dialogue.lastCharTime) {
-        dialogue.visibleChars++;
-        dialogue.lastCharTime = now + 28;
-        if (dialogue.visibleChars % 3 === 0) soundFX.textBlip();
-      }
-
+      tickDialogue(now);
       updateStorm(now);
       renderer.renderWorld(world, landingState, dialogue, flashAlpha, storm, now);
+    } else if (phase === 'dungeonIntro') {
+      tickDialogue(now);
+      renderer.renderBlackDialogue(dialogue, now);
+    } else if (phase === 'dungeon') {
+      tickDialogue(now);
+      renderer.renderDungeon(dungeonWorld, dialogue, now);
     }
 
     requestAnimationFrame(loop);

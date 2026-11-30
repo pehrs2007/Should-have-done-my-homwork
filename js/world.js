@@ -251,7 +251,8 @@
     }
 
     isWalkable(r, c) {
-      if (this.gate && r === this.gate.r && c === this.gate.c) return false;
+      // The Gate of Hell tile can be stepped into to enter the dungeon
+      if (this.gate && r === this.gate.r && c === this.gate.c) return true;
       return this.getTile(r, c) !== 'water' && !this.hasTree(r, c) && !this.hasStone(r, c);
     }
 

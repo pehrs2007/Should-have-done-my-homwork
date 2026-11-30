@@ -52,6 +52,7 @@
     tree: 'assets/tree32x32.png',
     stone: 'assets/stone.png',
     gate: 'assets/Gates of Hell.png',
+    dungeonFloor: 'assets/dungeon Floor.png',
     rain: 'assets/Particles/Rain.png',
     piecesWhite: 'assets/Pieces/Pieces_white.png',
     piecesBlack: 'assets/Pieces/Pieces_black.png',
@@ -576,15 +577,35 @@
       this._blitToDisplay(shakeX, shakeY, flashAlpha);
     }
 
-    _drawPixelDialogueBox(dialogue, now) {
-      const bctx = this.bctx;
+    getDialoguePageInfo(text, centered = false) {
       const marginX = 6;
       const boxW = Math.min(this.bufW - marginX * 2, 224);
-      const boxX = Math.floor((this.bufW - boxW) / 2);
       const maxChars = Math.max(18, Math.floor((boxW - 14) / 5));
-      const lines = PixelFont.wrapText(dialogue.text, maxChars);
-      const boxH = lines.length * 8 + 12;
-      const boxY = this.bufH - boxH - 6;
+      const allLines = PixelFont.wrapText(text, maxChars);
+      const maxLines = centered
+        ? Math.max(3, Math.floor((this.bufH - 26) / 8))
+        : Math.max(3, Math.min(6, Math.floor((this.bufH - 24) / 8)));
+      const pages = [];
+      for (let i = 0; i < allLines.length; i += maxLines) {
+        pages.push(allLines.slice(i, i + maxLines).join(' '));
+      }
+      if (pages.length === 0) pages.push('');
+      return { pages, boxW, maxChars, maxLines };
+    }
+
+    _drawPixelDialogueBox(dialogue, now, centered = false) {
+      const bctx = this.bctx;
+      const info = this.getDialoguePageInfo(dialogue.text, centered);
+      const pageIdx = Math.min(dialogue.page || 0, info.pages.length - 1);
+      const pageText = info.pages[pageIdx];
+      const lines = PixelFont.wrapText(pageText, info.maxChars);
+
+      const boxW = info.boxW;
+      const boxX = Math.floor((this.bufW - boxW) / 2);
+      const boxH = lines.length * 8 + 14;
+      const boxY = centered
+        ? Math.floor((this.bufH - boxH) / 2)
+        : this.bufH - boxH - 6;
 
       // Pure pixel-art RPG box
       bctx.fillStyle = '#0a0e18';
@@ -604,15 +625,15 @@
 
       PixelFont.drawPixelText(
         bctx,
-        dialogue.text,
+        pageText,
         boxX + 7,
         boxY + 6,
         '#f1f5f9',
-        maxChars,
+        info.maxChars,
         dialogue.visibleChars
       );
 
-      if (dialogue.visibleChars >= dialogue.text.length && Math.floor(now / 420) % 2 === 0) {
+      if (dialogue.visibleChars >= pageText.length && Math.floor(now / 420) % 2 === 0) {
         const ax = boxX + boxW - 10;
         const ay = boxY + boxH - 8;
         bctx.fillStyle = '#facc15';
@@ -620,6 +641,104 @@
         bctx.fillRect(ax + 1, ay + 1, 3, 1);
         bctx.fillRect(ax + 2, ay + 2, 1, 1);
       }
+    }
+
+    renderBlackDialogue(dialogue, now) {
+      if (!this.loaded) return;
+      const bctx = this.bctx;
+      bctx.fillStyle = '#000000';
+      bctx.fillRect(0, 0, this.bufW, this.bufH);
+      bctx.imageSmoothingEnabled = false;
+
+      if (dialogue.active) {
+        this._drawPixelDialogueBox(dialogue, now, true);
+      }
+
+      this._blitToDisplay(0, 0, 0);
+    }
+
+    hitTestDungeon(clientX, clientY, dungeonWorld) {
+      const rect = this.canvas.getBoundingClientRect();
+      const nx = Math.floor((clientX - rect.left - this.offsetX) / this.scale);
+      const ny = Math.floor((clientY - rect.top - this.offsetY) / this.scale);
+
+      const baseR = Math.round(dungeonWorld.camR);
+      const baseC = Math.round(dungeonWorld.camC);
+      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
+
+      for (let sum = (baseR + baseC + radius * 2); sum >= (baseR + baseC - radius * 2); sum--) {
+        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+          const wc = sum - wr;
+          if (wc < baseC - radius || wc > baseC + radius) continue;
+          if (!dungeonWorld.isFloor(wr, wc)) continue;
+          const pos = this.worldToNative(wr, wc, dungeonWorld.camR, dungeonWorld.camC, 0);
+          const lx = nx - pos.x;
+          const ly = ny - pos.y;
+          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H) {
+            if (TILE_HITMASK[ly][lx] === 1) {
+              return { r: wr, c: wc };
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    renderDungeon(dungeonWorld, dialogue, now) {
+      if (!this.loaded) return;
+
+      const { curR, curC, hop } = dungeonWorld.update(now);
+
+      const bctx = this.bctx;
+      bctx.fillStyle = '#050408';
+      bctx.fillRect(0, 0, this.bufW, this.bufH);
+      bctx.imageSmoothingEnabled = false;
+
+      const baseR = Math.round(dungeonWorld.camR);
+      const baseC = Math.round(dungeonWorld.camC);
+      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
+
+      // 1. Draw walkable dungeon floor tiles using assets/dungeon Floor.png
+      for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
+        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+          const wc = sum - wr;
+          if (wc < baseC - radius || wc > baseC + radius) continue;
+          if (!dungeonWorld.isFloor(wr, wc)) continue;
+
+          const pos = this.worldToNative(wr, wc, dungeonWorld.camR, dungeonWorld.camC, 0);
+          if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
+            continue;
+          }
+
+          let tint = null;
+          if (
+            !dialogue.active &&
+            this.hoverWorldTile &&
+            this.hoverWorldTile.r === wr &&
+            this.hoverWorldTile.c === wc &&
+            dungeonWorld.isAdjacentOrthogonal(wr, wc) &&
+            dungeonWorld.isWalkable(wr, wc)
+          ) {
+            tint = 'rgba(255, 255, 255, 0.35)';
+          } else if (((wr + wc) & 1) !== 0) {
+            tint = 'rgba(0, 0, 0, 0.12)';
+          }
+
+          this._drawTintedTile('dungeonFloor', pos.x, pos.y, tint);
+        }
+      }
+
+      // 2. Draw pixel shadow + single white pawn
+      const pawnPos = this.worldToNative(curR, curC, dungeonWorld.camR, dungeonWorld.camC, 0);
+      this._drawPixelShadow(pawnPos.x, pawnPos.y, hop);
+      this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, hop, null, 0);
+
+      // 3. Dialogue box if active
+      if (dialogue.active) {
+        this._drawPixelDialogueBox(dialogue, now, false);
+      }
+
+      this._blitToDisplay(0, 0, 0);
     }
 
     renderWorld(world, landingState, dialogue, flashAlpha, storm, now) {
