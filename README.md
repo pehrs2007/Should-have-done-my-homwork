@@ -1,2 +1,2 @@
-# BURDE AT LAVE SOP
+# BURDE AT LAVE Lektier
 En lille hjemmeside, med projekter
