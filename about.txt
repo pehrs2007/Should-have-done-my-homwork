@@ -1,1 +1,2 @@
-- PEHS2007. These are some of my small projects.
+- PEHS2007. These are some of my small projects. -et 2025
+I will be slowly moving stuff over, from an old site and other repos.
