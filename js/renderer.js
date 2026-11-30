@@ -51,6 +51,7 @@
     water: 'assets/water.png',
     tree: 'assets/tree32x32.png',
     stone: 'assets/stone.png',
+    gate: 'assets/Gates of Hell.png',
     rain: 'assets/Particles/Rain.png',
     piecesWhite: 'assets/Pieces/Pieces_white.png',
     piecesBlack: 'assets/Pieces/Pieces_black.png',
@@ -669,8 +670,19 @@
             this._drawTintedTile(type, pos.x, pos.y, tint);
           }
 
-          // Collect trees (with extra vertical margin for 32px tall canopies)
-          if (world.hasTree(wr, wc)) {
+          // Collect gate, trees, and stones
+          if (world.gate && wr === world.gate.r && wc === world.gate.c) {
+            const gateX = pos.x - 8;
+            const gateY = pos.y - 19;
+            if (gateX >= -32 && gateX <= this.bufW && gateY >= -32 && gateY <= this.bufH + 20) {
+              objects.push({
+                kind: 'gate',
+                depth: wr + wc,
+                x: gateX,
+                y: gateY,
+              });
+            }
+          } else if (world.hasTree(wr, wc)) {
             const treeX = pos.x - 8;
             const treeY = pos.y - 19;
             if (treeX >= -32 && treeX <= this.bufW && treeY >= -32 && treeY <= this.bufH + 20) {
@@ -718,15 +730,24 @@
       // Sort all objects back-to-front in Painter's Order
       objects.sort((a, b) => a.depth - b.depth);
 
-      // 3. Draw depth-sorted trees, stones, and pawn
+      // 3. Draw depth-sorted gates, trees, stones, and pawn
       const treeImg = this.images.tree;
       const stoneImg = this.images.stone;
+      const gateImg = this.images.gate;
+      const gateFrame = Math.floor(now / 220) % 6;
+      const gateSx = (gateFrame % 2) * 32;
+      const gateSy = Math.floor(gateFrame / 2) * 32;
+
       for (const obj of objects) {
         if (obj.kind === 'pawn') {
           this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
           this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
         } else if (obj.kind === 'stone') {
           bctx.drawImage(stoneImg, obj.x, obj.y);
+        } else if (obj.kind === 'gate') {
+          if (gateImg) {
+            bctx.drawImage(gateImg, gateSx, gateSy, 32, 32, obj.x, obj.y, 32, 32);
+          }
         } else {
           // Check if player is behind this tree (tree has greater isometric depth & overlaps pawn)
           const treeLeft = obj.x + 3;

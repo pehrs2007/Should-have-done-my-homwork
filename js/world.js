@@ -45,6 +45,9 @@
       // Pawn grid coordinates in infinite world
       this.pawn = { r: 0, c: 0 };
       this.stepsWalked = 0;
+      this.lastDir = { dr: -1, dc: 0 };
+      // Single Gate of Hell location: { r, c } or null
+      this.gate = null;
       // Smoothly interpolated visual pawn position
       this.anim = null;
       // Camera tracks pawn smoothly in grid space
@@ -59,14 +62,39 @@
       this.stoneCache.clear();
       this.pawn = { r: 0, c: 0 };
       this.stepsWalked = 0;
+      this.lastDir = { dr: -1, dc: 0 };
+      this.gate = null;
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
     }
 
+    spawnGate(gr, gc) {
+      if (this.gate) return;
+      this.gate = { r: gr, c: gc };
+      // Invalidate nearby caches so the grove & clear paths generate around the gate
+      for (let r = gr - 8; r <= gr + 8; r++) {
+        for (let c = gc - 8; c <= gc + 8; c++) {
+          const key = `${r},${c}`;
+          this.cache.delete(key);
+          this.treeCache.delete(key);
+          this.stoneCache.delete(key);
+        }
+      }
+    }
+
     getTile(r, c) {
       const key = `${r},${c}`;
       if (this.cache.has(key)) return this.cache.get(key);
+
+      // Ensure dry grass around the Gate of Hell
+      if (this.gate) {
+        const gd = Math.hypot(r - this.gate.r, c - this.gate.c);
+        if (gd <= 6.5) {
+          this.cache.set(key, 'grass');
+          return 'grass';
+        }
+      }
 
       let elev = fbm(r, c, this.seed);
       // Gentle dry-land bias near spawn (0, 0) so the pawn always starts on solid grass
@@ -94,6 +122,28 @@
         return false;
       }
 
+      // Around the Gate of Hell: dense forest with clear cardinal paths leading in
+      if (this.gate) {
+        const dr = r - this.gate.r;
+        const dc = c - this.gate.c;
+        const gd = Math.hypot(dr, dc);
+        if (gd <= 6) {
+          // Never place a tree on the gate itself, on the player, or on the 4 clear paths in
+          const onGateOrClearing = Math.abs(dr) <= 1 && Math.abs(dc) <= 1;
+          const onClearPath = dr === 0 || dc === 0;
+          const onPawn = r === this.pawn.r && c === this.pawn.c;
+          if (onGateOrClearing || onClearPath || onPawn) {
+            this.treeCache.set(key, false);
+            return false;
+          }
+          // Dense surrounding trees
+          const denseRoll = hash2D(r, c, this.seed + 2411);
+          const present = denseRoll < 0.78;
+          this.treeCache.set(key, present);
+          return present;
+        }
+      }
+
       if (this.getTile(r, c) !== 'grass') {
         this.treeCache.set(key, false);
         return false;
@@ -118,6 +168,11 @@
         return false;
       }
 
+      if (this.gate && Math.hypot(r - this.gate.r, c - this.gate.c) <= 5.5) {
+        this.stoneCache.set(key, false);
+        return false;
+      }
+
       const tile = this.getTile(r, c);
       if ((tile !== 'grass' && tile !== 'sand') || this.hasTree(r, c)) {
         this.stoneCache.set(key, false);
@@ -133,6 +188,7 @@
     }
 
     isWalkable(r, c) {
+      if (this.gate && r === this.gate.r && c === this.gate.c) return false;
       return this.getTile(r, c) !== 'water' && !this.hasTree(r, c) && !this.hasStone(r, c);
     }
 
@@ -162,6 +218,7 @@
       };
       this.pawn.r = nr;
       this.pawn.c = nc;
+      this.lastDir = { dr, dc };
       this.stepsWalked++;
       return true;
     }

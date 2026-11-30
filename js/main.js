@@ -6,10 +6,13 @@
 
   const DIALOGUE_TEXT =
     'Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost';
+  const GATE_DIALOGUE_TEXT = 'Abandon all hope, ye who enter here';
   const TRIGGER_MOVES = 12;
   const STORM_STEPS = 100;
+  const GATE_STEPS_AFTER_THUNDER = 20;
   const CHEAT_CODE = 'virgil';
   const STORM_CHEAT = 'storm';
+  const GATE_CHEAT = 'gate';
   let cheatBuffer = '';
 
   const engine = new ChessEngine();
@@ -48,6 +51,8 @@
   const storm = {
     active: false,
     startTime: 0,
+    startSteps: 0,
+    thunderBeganSteps: null,
     intensity: 0,
     lightningAlpha: 0,
     thunderShake: 0,
@@ -56,6 +61,28 @@
     drops: [],
     lastUpdate: 0,
   };
+
+  let gateDialogueShown = false;
+
+  function openDialogue(text, now = performance.now(), delayMs = 120) {
+    dialogue.text = text;
+    dialogue.active = true;
+    dialogue.visibleChars = 0;
+    dialogue.lastCharTime = now + delayMs;
+  }
+
+  function spawnGateOutOfBounds() {
+    if (world.gate) return;
+    // Place the single Gate of Hell just outside the visible viewport edge in the player's heading
+    const dir = world.lastDir || { dr: -1, dc: 0 };
+    const offscreenDist = Math.max(
+      10,
+      Math.ceil(Math.max(renderer.bufW / (2 * 7), renderer.bufH / (2 * 4))) + 2
+    );
+    const gr = world.pawn.r + dir.dr * offscreenDist;
+    const gc = world.pawn.c + dir.dc * offscreenDist;
+    world.spawnGate(gr, gc);
+  }
 
   function initRainDrops() {
     storm.drops = [];
@@ -71,12 +98,15 @@
   function resetStorm() {
     storm.active = false;
     storm.startTime = 0;
+    storm.startSteps = 0;
+    storm.thunderBeganSteps = null;
     storm.intensity = 0;
     storm.lightningAlpha = 0;
     storm.thunderShake = 0;
     storm.nextStrikeTime = 0;
     storm.strikeStartTime = 0;
     storm.lastUpdate = 0;
+    gateDialogueShown = false;
     soundFX.setRainLevel(0);
   }
 
@@ -84,6 +114,7 @@
     if (storm.active) return;
     storm.active = true;
     storm.startTime = now;
+    storm.startSteps = world.stepsWalked;
     storm.lastUpdate = now;
     storm.nextStrikeTime = now + 1300;
     if (storm.drops.length === 0) initRainDrops();
@@ -116,7 +147,28 @@
     if (now >= storm.nextStrikeTime && storm.intensity > 0.35) {
       storm.strikeStartTime = now;
       storm.nextStrikeTime = now + 5200 + Math.random() * 6200;
+      if (storm.thunderBeganSteps === null) {
+        storm.thunderBeganSteps = world.stepsWalked;
+      }
       soundFX.thunder();
+    }
+
+    // Spawn the single Gate of Hell out of bounds 20 steps after thunder begins
+    if (
+      !world.gate &&
+      storm.thunderBeganSteps !== null &&
+      world.stepsWalked - storm.thunderBeganSteps >= GATE_STEPS_AFTER_THUNDER
+    ) {
+      spawnGateOutOfBounds();
+    }
+
+    // Open Dante's gate inscription dialogue when within 5 tiles of the Gate of Hell
+    if (world.gate && !gateDialogueShown && !dialogue.active) {
+      const dist = Math.hypot(world.pawn.r - world.gate.r, world.pawn.c - world.gate.c);
+      if (dist <= 5) {
+        gateDialogueShown = true;
+        openDialogue(GATE_DIALOGUE_TEXT, now, 100);
+      }
     }
 
     if (storm.strikeStartTime > 0) {
@@ -457,6 +509,16 @@
         startStorm(performance.now());
         return;
       }
+      if (cheatBuffer.endsWith(GATE_CHEAT)) {
+        cheatBuffer = '';
+        if (phase !== 'world') skipToOpenWorld();
+        world.stepsWalked = Math.max(world.stepsWalked, STORM_STEPS + GATE_STEPS_AFTER_THUNDER);
+        startStorm(performance.now());
+        storm.thunderBeganSteps = STORM_STEPS;
+        // Spawn the Gate of Hell just ahead (7 tiles up-right) for quick testing
+        world.spawnGate(world.pawn.r - 7, world.pawn.c);
+        return;
+      }
     }
 
     if (phase === 'world') {
@@ -541,9 +603,7 @@
           soundFX.land();
 
           // Open dialogue box right after the pawn lands
-          dialogue.active = true;
-          dialogue.visibleChars = 0;
-          dialogue.lastCharTime = now + 220;
+          openDialogue(DIALOGUE_TEXT, now, 220);
         }
       } else if (landingState.impactShake > 0) {
         const sinceLand = (now - landingState.landTime) / 1000;
