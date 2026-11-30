@@ -1,0 +1,1 @@
+A Dantean chess game in the browser: 16 pieces, 64 squares.

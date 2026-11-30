@@ -1,29 +1,35 @@
 <!DOCTYPE html>
-<html lang="da">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#faf9f6" />
-  <meta name="description" content="Spil og projekter af Burde at lave lektier." />
+  <meta name="theme-color" content="#11100f" />
+  <meta name="description" content="Personal portfolio of PEHS2007." />
   <title>Burde at lave lektier — portfolio</title>
   <link rel="stylesheet" href="landing.css" />
 </head>
 <body>
-  <div class="page">
-    <header class="site-header">
-      <a class="wordmark" href="./">Should have done my homework</a>
-      <a class="header-link" href="#projekter">projects <span aria-hidden="true">↓</span></a>
-    </header>
+  <div class="site-layout">
+    <aside class="site-sidebar">
+      <a class="sidebar-brand" href="#home">Portfolio</a>
+      <nav class="sidebar-nav" aria-label="Main navigation">
+        <a href="#home" aria-current="page">Home</a>
+        <a href="#projekter">Projects</a>
+      </nav>
+    </aside>
 
-    <main>
+    <main class="main-content" id="home">
       <section class="intro" aria-labelledby="page-title">
-        <h1 id="page-title">Should have done my homework</h1>
-        <p>PEHS2007</p>
+        <div class="intro-copy">
+          <h1 id="page-title">Should have done my homework</h1>
+          <p id="about-copy">I'm PEHS2007. I build small games and experiments for the browser.</p>
+        </div>
       </section>
 
       <section class="projects" id="projekter" aria-labelledby="projects-title">
         <div class="section-heading">
           <h2 id="projects-title">Projects</h2>
+          <span aria-hidden="true"></span>
         </div>
 
         <a class="project-card" href="en-passant.html">
@@ -31,13 +37,15 @@
             <img src="EPLOGO.gif" width="48" height="48" alt="" />
           </div>
           <div class="project-info">
+            <p class="project-type">Browser game · Chess</p>
             <h3>En Passant</h3>
-            <p>A Dantean chess game. 16 pieces, 64 squares.</p>
+            <p id="project-copy">A Dantean chess game in the browser: 16 pieces, 64 squares.</p>
           </div>
           <span class="project-arrow" aria-hidden="true">↗</span>
         </a>
       </section>
     </main>
   </div>
+  <script defer src="portfolio-copy.js"></script>
 </body>
 </html>
