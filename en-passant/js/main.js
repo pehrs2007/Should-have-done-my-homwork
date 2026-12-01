@@ -59,6 +59,27 @@
     },
   ];
 
+  const ROOK_COMBAT_START_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'Stay thy step! A Black Rook guards this hall. Move by the laws of the board - step one square in any direction, and strike it diagonally before it crushes thee along the ranks!',
+    },
+  ];
+
+  const ROOK_VICTORY_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'Well struck, pilgrim. Even iron towers crumble before a pawn that keeps its wits. Press onward into the dark.',
+    },
+  ];
+
+  const ROOK_DEFEAT_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'Thou art struck down... Yet in this realm, even death cannot end the march. Rise again, and strike the Rook from the diagonals.',
+    },
+  ];
+
   const TRIGGER_MOVES = 12;
   const FOREST_FEAR_STEPS = 5;
   const VIRGIL_SPAWN_STEPS = 10;
@@ -68,6 +89,7 @@
   const STORM_CHEAT = 'storm';
   const GATE_CHEAT = 'gate';
   const HELL_CHEAT = 'hell';
+  const ROOK_CHEAT = 'rook';
   let cheatBuffer = '';
 
   const engine = new ChessEngine();
@@ -138,6 +160,9 @@
   let gateDialogueShown = false;
   let stormDialogueShown = false;
   let fearDialogueShown = false;
+  let rookTurnPending = false;
+  let rookTurnTimer = null;
+  let rookIntroShown = false;
 
   function _loadDialogueEntry(entry, now, delayMs) {
     dialogue.speaker = entry.speaker || null;
@@ -198,12 +223,76 @@
 
   function startDungeonDrop(now = performance.now()) {
     phase = 'dungeon';
+    if (rookTurnTimer) {
+      clearTimeout(rookTurnTimer);
+      rookTurnTimer = null;
+    }
+    rookTurnPending = false;
+    rookIntroShown = false;
     dungeonDropStartTime = now;
     dungeonLanding.landed = false;
     dungeonLanding.fallHeight = 260;
     dungeonLanding.spinAngle = 0;
     dungeonLanding.impactShake = 0;
     dungeonLanding.landTime = 0;
+  }
+
+  function triggerDungeonCombatCheck(now) {
+    if (!dungeonLanding.landed || !dungeonWorld.rook || !dungeonWorld.rook.alive) return;
+    if (dungeonWorld.rook.inCombat) return;
+
+    const dist = Math.hypot(
+      dungeonWorld.pawn.r - dungeonWorld.rook.r,
+      dungeonWorld.pawn.c - dungeonWorld.rook.c
+    );
+    if (dist <= 5) {
+      dungeonWorld.rook.inCombat = true;
+      if (!rookIntroShown && !dialogue.active) {
+        rookIntroShown = true;
+        soundFX.check();
+        openDialogueSequence(ROOK_COMBAT_START_SCRIPT, now, 100, false);
+      }
+    }
+  }
+
+  function executeDungeonCombatMove(tr, tc) {
+    if (rookTurnPending || dialogue.active) return false;
+    const res = dungeonWorld.tryCombatMove(tr, tc);
+    if (!res) return false;
+
+    if (res.isCapture) {
+      soundFX.capture();
+      dungeonLanding.impactShake = 2.6;
+      dungeonLanding.landTime = performance.now();
+      openDialogueSequence(ROOK_VICTORY_SCRIPT, performance.now(), 260, false);
+      return true;
+    }
+
+    soundFX.step();
+
+    // Schedule the Black Rook's chess turn
+    rookTurnPending = true;
+    if (rookTurnTimer) clearTimeout(rookTurnTimer);
+    rookTurnTimer = setTimeout(() => {
+      rookTurnPending = false;
+      rookTurnTimer = null;
+      if (phase !== 'dungeon') return;
+      const rookMove = dungeonWorld.performRookTurn();
+      if (!rookMove) return;
+
+      if (rookMove.capturesPawn) {
+        soundFX.capture();
+        dungeonLanding.impactShake = 3.2;
+        dungeonLanding.landTime = performance.now();
+        openDialogueSequence(ROOK_DEFEAT_SCRIPT, performance.now(), 240, false, () => {
+          dungeonWorld.resetAfterDefeat();
+        });
+      } else {
+        soundFX.move();
+      }
+    }, 300);
+
+    return true;
   }
 
   function enterDungeonIntro(now = performance.now()) {
@@ -621,7 +710,14 @@
       advanceOrCloseDialogue();
       return;
     }
-    if (!tile) return;
+    if (!tile || rookTurnPending) return;
+
+    const inCombat =
+      dungeonWorld.rook && dungeonWorld.rook.alive && dungeonWorld.rook.inCombat;
+    if (inCombat) {
+      executeDungeonCombatMove(tile.r, tile.c);
+      return;
+    }
 
     if (dungeonWorld.isAdjacentOrthogonal(tile.r, tile.c)) {
       const dr = tile.r - dungeonWorld.pawn.r;
@@ -695,10 +791,20 @@
       } else {
         const tile = renderer.hitTestDungeon(e.clientX, e.clientY, dungeonWorld);
         renderer.hoverWorldTile = tile;
-        const canStep =
-          tile &&
-          dungeonWorld.isAdjacentOrthogonal(tile.r, tile.c) &&
-          dungeonWorld.isWalkable(tile.r, tile.c);
+        const inCombat =
+          dungeonWorld.rook && dungeonWorld.rook.alive && dungeonWorld.rook.inCombat;
+        let canStep = false;
+        if (tile && !rookTurnPending) {
+          if (inCombat) {
+            canStep = dungeonWorld
+              .getPawnCombatMoves()
+              .some(m => m.r === tile.r && m.c === tile.c);
+          } else {
+            canStep =
+              dungeonWorld.isAdjacentOrthogonal(tile.r, tile.c) &&
+              dungeonWorld.isWalkable(tile.r, tile.c);
+          }
+        }
         canvas.style.cursor = canStep ? 'pointer' : 'default';
       }
     } else {
@@ -758,6 +864,37 @@
         enterDungeonSequence(performance.now());
         return;
       }
+      if (cheatBuffer.endsWith(ROOK_CHEAT)) {
+        cheatBuffer = '';
+        resetStorm();
+        dungeonWorld.generate(1321);
+        phase = 'dungeon';
+        dungeonLanding.landed = true;
+        dungeonLanding.fallHeight = 0;
+        dungeonLanding.spinAngle = 0;
+        dungeonLanding.impactShake = 0;
+        rookTurnPending = false;
+        rookIntroShown = false;
+        dialogue.active = false;
+        // Place pawn near the Black Rook for instant combat testing
+        if (dungeonWorld.rook) {
+          const candidates = [
+            [dungeonWorld.rook.r + 2, dungeonWorld.rook.c + 1],
+            [dungeonWorld.rook.r - 2, dungeonWorld.rook.c - 1],
+            [dungeonWorld.rook.r + 1, dungeonWorld.rook.c + 2],
+            [dungeonWorld.rook.r + 1, dungeonWorld.rook.c + 1],
+          ];
+          for (const [r, c] of candidates) {
+            if (dungeonWorld.isFloor(r, c)) {
+              dungeonWorld.pawn = { r, c };
+              dungeonWorld.camR = r;
+              dungeonWorld.camC = c;
+              break;
+            }
+          }
+        }
+        return;
+      }
     }
 
     if (phase === 'gateFade') return;
@@ -781,6 +918,22 @@
         return;
       }
 
+      // In dungeon combat, pressing Space/Enter when diagonally adjacent strikes the Black Rook
+      if (
+        phase === 'dungeon' &&
+        (k === ' ' || k === 'enter') &&
+        dungeonWorld.rook &&
+        dungeonWorld.rook.alive &&
+        dungeonWorld.rook.inCombat
+      ) {
+        const cap = dungeonWorld.getPawnCombatMoves().find(m => m.isCapture);
+        if (cap) {
+          e.preventDefault();
+          executeDungeonCombatMove(cap.r, cap.c);
+          return;
+        }
+      }
+
       // 4 orthogonal directions only (no diagonals)
       let dr = 0, dc = 0;
       if (k === 'w' || k === 'arrowup') { dr = -1; }
@@ -796,7 +949,13 @@
             checkGateEntry();
           }
         } else {
-          if (dungeonWorld.tryStep(dr, dc)) soundFX.step();
+          const inCombat =
+            dungeonWorld.rook && dungeonWorld.rook.alive && dungeonWorld.rook.inCombat;
+          if (inCombat) {
+            executeDungeonCombatMove(dungeonWorld.pawn.r + dr, dungeonWorld.pawn.c + dc);
+          } else {
+            if (dungeonWorld.tryStep(dr, dc)) soundFX.step();
+          }
         }
         return;
       }
@@ -917,6 +1076,7 @@
       }
 
       tickDialogue(now);
+      triggerDungeonCombatCheck(now);
       renderer.renderDungeon(dungeonWorld, dungeonLanding, dialogue, now);
     }
 

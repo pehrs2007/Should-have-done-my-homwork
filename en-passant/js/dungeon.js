@@ -548,6 +548,7 @@
       this.dungeon = null;
       this.pawn = { r: 0, c: 0 };
       this.virgil = null;
+      this.rook = null;
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
@@ -582,6 +583,37 @@
         }
       }
       this.virgil = { r: vr, c: vc, following: true, anim: null, spawnTime: performance.now() };
+
+      // Spawn a Black Rook in a nearby non-initial room (ideally 6..14 tiles away)
+      let bestRoom = null;
+      let bestScore = Infinity;
+      for (const child of d.children) {
+        if (child === d.initial_room) continue;
+        // Prefer actual rooms (width >= 4 and height >= 4 including walls)
+        if (child.size[0] < 4 || child.size[1] < 4) continue;
+        const [cx, cy] = child.global_pos(child.get_center_pos());
+        if (!this.isFloor(cy, cx)) continue;
+        const dist = Math.hypot(cy - sy, cx - sx);
+        if (dist < 4) continue;
+        const score = Math.abs(dist - 9);
+        if (score < bestScore) {
+          bestScore = score;
+          bestRoom = { r: cy, c: cx };
+        }
+      }
+      if (bestRoom) {
+        this.rook = {
+          r: bestRoom.r,
+          c: bestRoom.c,
+          homeR: bestRoom.r,
+          homeC: bestRoom.c,
+          alive: true,
+          inCombat: false,
+          anim: null,
+        };
+      } else {
+        this.rook = null;
+      }
     }
 
     resetVirgilFade(now = performance.now()) {
@@ -600,6 +632,169 @@
 
     isAdjacentOrthogonal(r, c) {
       return Math.abs(r - this.pawn.r) + Math.abs(c - this.pawn.c) === 1;
+    }
+
+    // Legal player pawn moves during chess combat:
+    // 1 tile in each orthogonal direction (empty floor), plus chess diagonal capture onto the Black Rook!
+    getPawnCombatMoves() {
+      const moves = [];
+      const pr = this.pawn.r;
+      const pc = this.pawn.c;
+
+      // 4 orthogonal step moves (1 tile in each direction)
+      const ortho = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      for (const [dr, dc] of ortho) {
+        const nr = pr + dr;
+        const nc = pc + dc;
+        if (!this.isFloor(nr, nc)) continue;
+        // Cannot walk orthogonally onto the living rook; must capture diagonally like a chess pawn
+        if (this.rook && this.rook.alive && nr === this.rook.r && nc === this.rook.c) continue;
+        moves.push({ r: nr, c: nc, isCapture: false });
+      }
+
+      // 4 diagonal pawn captures onto the Black Rook
+      if (this.rook && this.rook.alive) {
+        const dr = Math.abs(this.rook.r - pr);
+        const dc = Math.abs(this.rook.c - pc);
+        if (dr === 1 && dc === 1) {
+          moves.push({ r: this.rook.r, c: this.rook.c, isCapture: true });
+        }
+      }
+      return moves;
+    }
+
+    // All squares the Black Rook can reach in one chess rook move (sliding orthogonally until wall/void)
+    getRookMoves() {
+      if (!this.rook || !this.rook.alive) return [];
+      const moves = [];
+      const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      for (const [dr, dc] of dirs) {
+        let nr = this.rook.r + dr;
+        let nc = this.rook.c + dc;
+        while (this.isFloor(nr, nc)) {
+          const capturesPawn = nr === this.pawn.r && nc === this.pawn.c;
+          moves.push({ r: nr, c: nc, capturesPawn });
+          if (capturesPawn) break;
+          nr += dr;
+          nc += dc;
+        }
+      }
+      return moves;
+    }
+
+    // Execute player combat move (orthogonal step or diagonal capture)
+    tryCombatMove(tr, tc) {
+      if (this.anim) return null;
+      const legal = this.getPawnCombatMoves().find(m => m.r === tr && m.c === tc);
+      if (!legal) return null;
+
+      const prevR = this.pawn.r;
+      const prevC = this.pawn.c;
+
+      this.anim = {
+        fromR: prevR,
+        fromC: prevC,
+        toR: tr,
+        toC: tc,
+        startTime: performance.now(),
+        duration: 145,
+      };
+      this.pawn.r = tr;
+      this.pawn.c = tc;
+
+      if (legal.isCapture && this.rook && this.rook.alive) {
+        this.rook.alive = false;
+        this.rook.inCombat = false;
+      }
+
+      if (this.virgil && this.virgil.following) {
+        const dist = Math.abs(this.virgil.r - tr) + Math.abs(this.virgil.c - tc);
+        if (dist > 1) {
+          this.virgil.anim = {
+            fromR: this.virgil.r,
+            fromC: this.virgil.c,
+            toR: prevR,
+            toC: prevC,
+            startTime: performance.now(),
+            duration: 170,
+          };
+          this.virgil.r = prevR;
+          this.virgil.c = prevC;
+        }
+      }
+
+      return legal;
+    }
+
+    // Execute the Black Rook's chess AI turn
+    performRookTurn() {
+      if (!this.rook || !this.rook.alive || !this.rook.inCombat) return null;
+      const moves = this.getRookMoves();
+      if (moves.length === 0) return null;
+
+      // 1. If the pawn is in orthogonal line of sight, capture it!
+      let chosen = moves.find(m => m.capturesPawn);
+
+      // 2. Otherwise, pick a move that aligns with the pawn's row/col or gets closer,
+      //    while avoiding stepping diagonally adjacent to the pawn if a safer strong move exists.
+      if (!chosen) {
+        let bestScore = -Infinity;
+        for (const m of moves) {
+          const dist = Math.abs(m.r - this.pawn.r) + Math.abs(m.c - this.pawn.c);
+          const aligned = m.r === this.pawn.r || m.c === this.pawn.c ? 1 : 0;
+          const diagDanger =
+            Math.abs(m.r - this.pawn.r) === 1 && Math.abs(m.c - this.pawn.c) === 1 ? 1 : 0;
+          const score = aligned * 12 - dist * 2 - diagDanger * 15 + Math.random() * 0.5;
+          if (score > bestScore) {
+            bestScore = score;
+            chosen = m;
+          }
+        }
+      }
+
+      this.rook.anim = {
+        fromR: this.rook.r,
+        fromC: this.rook.c,
+        toR: chosen.r,
+        toC: chosen.c,
+        startTime: performance.now(),
+        duration: 210,
+      };
+      this.rook.r = chosen.r;
+      this.rook.c = chosen.c;
+      return chosen;
+    }
+
+    resetAfterDefeat() {
+      if (!this.dungeon) return;
+      const [sx, sy] = this.dungeon.start_pos;
+      this.pawn = { r: sy, c: sx };
+      this.anim = null;
+      this.camR = sy;
+      this.camC = sx;
+      if (this.rook) {
+        this.rook.r = this.rook.homeR;
+        this.rook.c = this.rook.homeC;
+        this.rook.alive = true;
+        this.rook.inCombat = false;
+        this.rook.anim = null;
+      }
+    }
+
+    updateRook(now) {
+      if (!this.rook || !this.rook.alive) return null;
+      let rr = this.rook.r;
+      let rc = this.rook.c;
+      let hop = 0;
+      if (this.rook.anim) {
+        const t = Math.min(1, (now - this.rook.anim.startTime) / this.rook.anim.duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        rr = this.rook.anim.fromR + (this.rook.anim.toR - this.rook.anim.fromR) * ease;
+        rc = this.rook.anim.fromC + (this.rook.anim.toC - this.rook.anim.fromC) * ease;
+        hop = Math.round(Math.sin(t * Math.PI) * 2);
+        if (t >= 1) this.rook.anim = null;
+      }
+      return { r: rr, c: rc, lift: hop };
     }
 
     tryStep(dr, dc) {

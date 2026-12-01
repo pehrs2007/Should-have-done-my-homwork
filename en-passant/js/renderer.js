@@ -724,6 +724,23 @@
       const baseC = Math.round(dungeonWorld.camC);
       const visionRadius = 5;
 
+      // Precompute chess combat highlights when in combat with the Black Rook
+      const inCombat =
+        landed &&
+        dungeonWorld.rook &&
+        dungeonWorld.rook.alive &&
+        dungeonWorld.rook.inCombat;
+      const pawnMoveMap = new Map();
+      const rookThreatSet = new Set();
+      if (inCombat) {
+        for (const m of dungeonWorld.getPawnCombatMoves()) {
+          pawnMoveMap.set(`${m.r},${m.c}`, m);
+        }
+        for (const rm of dungeonWorld.getRookMoves()) {
+          rookThreatSet.add(`${rm.r},${rm.c}`);
+        }
+      }
+
       // 1. Draw only dungeon floor tiles within 5 tiles of the player (cached discrete shadow bands)
       for (let sum = (baseR + baseC - visionRadius * 2); sum <= (baseR + baseC + visionRadius * 2); sum++) {
         for (let wr = baseR - visionRadius; wr <= baseR + visionRadius; wr++) {
@@ -739,13 +756,30 @@
             continue;
           }
 
-          let tint = null;
-          if (
+          const key = `${wr},${wc}`;
+          const isHover =
             landed &&
             !dialogue.active &&
             this.hoverWorldTile &&
             this.hoverWorldTile.r === wr &&
-            this.hoverWorldTile.c === wc &&
+            this.hoverWorldTile.c === wc;
+          const combatMove = inCombat ? pawnMoveMap.get(key) : null;
+          const isThreat = inCombat && rookThreatSet.has(key);
+
+          let tint = null;
+          if (combatMove) {
+            if (combatMove.isCapture) {
+              tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
+            } else if (isThreat) {
+              tint = isHover ? 'rgba(251, 146, 60, 0.62)' : 'rgba(180, 83, 9, 0.42)';
+            } else {
+              tint = isHover ? 'rgba(125, 211, 252, 0.62)' : 'rgba(56, 189, 248, 0.34)';
+            }
+          } else if (isThreat) {
+            tint = 'rgba(220, 38, 38, 0.26)';
+          } else if (
+            isHover &&
+            !inCombat &&
             dungeonWorld.isAdjacentOrthogonal(wr, wc) &&
             dungeonWorld.isWalkable(wr, wc)
           ) {
@@ -764,14 +798,21 @@
         }
       }
 
-      // 2. Draw depth-sorted pixel shadow + white pawn + Virgil the Bishop (within 5-tile vision)
+      // 2. Draw depth-sorted pixel shadows + white pawn + Virgil + Black Rook (within 5-tile vision)
       const pawnPos = this.worldToNative(curR, curC, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
       const virgilPos = dungeonWorld.updateVirgil(now);
+      const rookPos = dungeonWorld.updateRook(now);
       const dungeonActors = [{ kind: 'pawn', depth: curR + curC }];
       if (virgilPos && landed) {
         const vDist = Math.hypot(virgilPos.r - curR, virgilPos.c - curC);
         if (vDist <= visionRadius) {
           dungeonActors.push({ kind: 'virgil', depth: virgilPos.r + virgilPos.c });
+        }
+      }
+      if (rookPos && landed) {
+        const rDist = Math.hypot(rookPos.r - curR, rookPos.c - curC);
+        if (rDist <= visionRadius) {
+          dungeonActors.push({ kind: 'rook', depth: rookPos.r + rookPos.c });
         }
       }
       dungeonActors.sort((a, b) => a.depth - b.depth);
@@ -782,6 +823,15 @@
             this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
           }
           this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+        } else if (actor.kind === 'rook') {
+          const rp = this.worldToNative(rookPos.r, rookPos.c, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
+          this._drawPixelShadow(rp.x, rp.y, rookPos.lift);
+          const canCaptureRook =
+            inCombat &&
+            Math.abs(dungeonWorld.rook.r - dungeonWorld.pawn.r) === 1 &&
+            Math.abs(dungeonWorld.rook.c - dungeonWorld.pawn.c) === 1;
+          const rookTint = canCaptureRook ? 'rgba(248, 113, 113, 0.32)' : null;
+          this._drawPieceSprite({ type: 'r', color: 'b' }, rp.x, rp.y, rookPos.lift, rookTint, 0);
         } else {
           const vp = this.worldToNative(virgilPos.r, virgilPos.c, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
           const vFade = virgilPos.fade !== undefined ? virgilPos.fade : 1;
