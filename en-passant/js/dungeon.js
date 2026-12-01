@@ -549,6 +549,7 @@
       this.pawn = { r: 0, c: 0 };
       this.virgil = null;
       this.rook = null;
+      this.selectedUnit = 'pawn'; // 'pawn' | 'virgil' during combat
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
@@ -582,7 +583,8 @@
           break;
         }
       }
-      this.virgil = { r: vr, c: vc, following: true, anim: null, spawnTime: performance.now() };
+      this.virgil = { r: vr, c: vc, alive: true, following: true, anim: null, spawnTime: performance.now() };
+      this.selectedUnit = 'pawn';
 
       // Spawn a Black Rook in a nearby non-initial room (ideally 6..14 tiles away)
       let bestRoom = null;
@@ -647,8 +649,9 @@
         const nr = pr + dr;
         const nc = pc + dc;
         if (!this.isFloor(nr, nc)) continue;
-        // Cannot walk orthogonally onto the living rook; must capture diagonally like a chess pawn
+        // Cannot walk orthogonally onto the living rook or onto Virgil
         if (this.rook && this.rook.alive && nr === this.rook.r && nc === this.rook.c) continue;
+        if (this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c) continue;
         moves.push({ r: nr, c: nc, isCapture: false });
       }
 
@@ -663,7 +666,38 @@
       return moves;
     }
 
-    // All squares the Black Rook can reach in one chess rook move (sliding orthogonally until wall/void)
+    // Legal Virgil moves during chess combat: standard chess Bishop (slides diagonally)
+    getVirgilCombatMoves() {
+      if (!this.virgil || !this.virgil.alive) return [];
+      const moves = [];
+      const dirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+      for (const [dr, dc] of dirs) {
+        let nr = this.virgil.r + dr;
+        let nc = this.virgil.c + dc;
+        while (this.isFloor(nr, nc)) {
+          // Blocked by the player's pawn
+          if (nr === this.pawn.r && nc === this.pawn.c) break;
+          // Captures the Black Rook
+          if (this.rook && this.rook.alive && nr === this.rook.r && nc === this.rook.c) {
+            moves.push({ r: nr, c: nc, isCapture: true });
+            break;
+          }
+          moves.push({ r: nr, c: nc, isCapture: false });
+          nr += dr;
+          nc += dc;
+        }
+      }
+      return moves;
+    }
+
+    getSelectedCombatMoves() {
+      if (this.selectedUnit === 'virgil' && this.virgil && this.virgil.alive) {
+        return this.getVirgilCombatMoves();
+      }
+      return this.getPawnCombatMoves();
+    }
+
+    // All squares the Black Rook can reach in one chess rook move (sliding orthogonally until wall/piece)
     getRookMoves() {
       if (!this.rook || !this.rook.alive) return [];
       const moves = [];
@@ -673,8 +707,10 @@
         let nc = this.rook.c + dc;
         while (this.isFloor(nr, nc)) {
           const capturesPawn = nr === this.pawn.r && nc === this.pawn.c;
-          moves.push({ r: nr, c: nc, capturesPawn });
-          if (capturesPawn) break;
+          const capturesVirgil =
+            this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c;
+          moves.push({ r: nr, c: nc, capturesPawn, capturesVirgil });
+          if (capturesPawn || capturesVirgil) break;
           nr += dr;
           nc += dc;
         }
@@ -682,48 +718,54 @@
       return moves;
     }
 
-    // Execute player combat move (orthogonal step or diagonal capture)
+    // Execute player combat move for whichever unit is currently selected ('pawn' or 'virgil')
     tryCombatMove(tr, tc) {
-      if (this.anim) return null;
-      const legal = this.getPawnCombatMoves().find(m => m.r === tr && m.c === tc);
+      if (this.anim || (this.virgil && this.virgil.anim)) return null;
+      const unit =
+        this.selectedUnit === 'virgil' && this.virgil && this.virgil.alive ? 'virgil' : 'pawn';
+      const legal = (unit === 'virgil' ? this.getVirgilCombatMoves() : this.getPawnCombatMoves()).find(
+        m => m.r === tr && m.c === tc
+      );
       if (!legal) return null;
 
-      const prevR = this.pawn.r;
-      const prevC = this.pawn.c;
-
-      this.anim = {
-        fromR: prevR,
-        fromC: prevC,
-        toR: tr,
-        toC: tc,
-        startTime: performance.now(),
-        duration: 145,
-      };
-      this.pawn.r = tr;
-      this.pawn.c = tc;
+      if (unit === 'virgil') {
+        this.virgil.anim = {
+          fromR: this.virgil.r,
+          fromC: this.virgil.c,
+          toR: tr,
+          toC: tc,
+          startTime: performance.now(),
+          duration: 185,
+        };
+        this.virgil.r = tr;
+        this.virgil.c = tc;
+      } else {
+        this.anim = {
+          fromR: this.pawn.r,
+          fromC: this.pawn.c,
+          toR: tr,
+          toC: tc,
+          startTime: performance.now(),
+          duration: 145,
+        };
+        this.pawn.r = tr;
+        this.pawn.c = tc;
+      }
 
       if (legal.isCapture && this.rook && this.rook.alive) {
         this.rook.alive = false;
         this.rook.inCombat = false;
-      }
-
-      if (this.virgil && this.virgil.following) {
-        const dist = Math.abs(this.virgil.r - tr) + Math.abs(this.virgil.c - tc);
-        if (dist > 1) {
-          this.virgil.anim = {
-            fromR: this.virgil.r,
-            fromC: this.virgil.c,
-            toR: prevR,
-            toC: prevC,
-            startTime: performance.now(),
-            duration: 170,
-          };
-          this.virgil.r = prevR;
-          this.virgil.c = prevC;
+        this.selectedUnit = 'pawn';
+        // Restore Virgil as companion if he faded during the fight
+        if (this.virgil && !this.virgil.alive) {
+          this.virgil.alive = true;
+          this.virgil.r = this.pawn.r;
+          this.virgil.c = this.pawn.c;
+          this.virgil.spawnTime = performance.now();
         }
       }
 
-      return legal;
+      return { ...legal, unit };
     }
 
     // Execute the Black Rook's chess AI turn
@@ -732,19 +774,25 @@
       const moves = this.getRookMoves();
       if (moves.length === 0) return null;
 
-      // 1. If the pawn is in orthogonal line of sight, capture it!
-      let chosen = moves.find(m => m.capturesPawn);
+      // 1. Capture Pawn if in line of sight, else capture Virgil if in line of sight
+      let chosen = moves.find(m => m.capturesPawn) || moves.find(m => m.capturesVirgil);
 
-      // 2. Otherwise, pick a move that aligns with the pawn's row/col or gets closer,
-      //    while avoiding stepping diagonally adjacent to the pawn if a safer strong move exists.
+      // 2. Otherwise align with Pawn's row/col while avoiding obvious diagonal captures
       if (!chosen) {
         let bestScore = -Infinity;
         for (const m of moves) {
           const dist = Math.abs(m.r - this.pawn.r) + Math.abs(m.c - this.pawn.c);
           const aligned = m.r === this.pawn.r || m.c === this.pawn.c ? 1 : 0;
-          const diagDanger =
+          const pawnDiagDanger =
             Math.abs(m.r - this.pawn.r) === 1 && Math.abs(m.c - this.pawn.c) === 1 ? 1 : 0;
-          const score = aligned * 12 - dist * 2 - diagDanger * 15 + Math.random() * 0.5;
+          const virgilDiagDanger =
+            this.virgil &&
+            this.virgil.alive &&
+            Math.abs(m.r - this.virgil.r) === Math.abs(m.c - this.virgil.c)
+              ? 1
+              : 0;
+          const score =
+            aligned * 12 - dist * 2 - pawnDiagDanger * 15 - virgilDiagDanger * 8 + Math.random() * 0.5;
           if (score > bestScore) {
             bestScore = score;
             chosen = m;
@@ -762,6 +810,12 @@
       };
       this.rook.r = chosen.r;
       this.rook.c = chosen.c;
+
+      if (chosen.capturesVirgil && this.virgil) {
+        this.virgil.alive = false;
+        if (this.selectedUnit === 'virgil') this.selectedUnit = 'pawn';
+      }
+
       return chosen;
     }
 
@@ -769,9 +823,31 @@
       if (!this.dungeon) return;
       const [sx, sy] = this.dungeon.start_pos;
       this.pawn = { r: sy, c: sx };
+      this.selectedUnit = 'pawn';
       this.anim = null;
       this.camR = sy;
       this.camC = sx;
+      if (this.virgil) {
+        const adj = [
+          [sy, sx - 1],
+          [sy - 1, sx],
+          [sy, sx + 1],
+          [sy + 1, sx],
+        ];
+        let vr = sy, vc = sx;
+        for (const [r, c] of adj) {
+          if (this.isFloor(r, c)) {
+            vr = r;
+            vc = c;
+            break;
+          }
+        }
+        this.virgil.r = vr;
+        this.virgil.c = vc;
+        this.virgil.alive = true;
+        this.virgil.anim = null;
+        this.virgil.spawnTime = performance.now();
+      }
       if (this.rook) {
         this.rook.r = this.rook.homeR;
         this.rook.c = this.rook.homeC;
@@ -838,7 +914,7 @@
     }
 
     updateVirgil(now) {
-      if (!this.virgil) return null;
+      if (!this.virgil || !this.virgil.alive) return null;
       let vr = this.virgil.r;
       let vc = this.virgil.c;
       let hop = 0;

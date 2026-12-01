@@ -62,7 +62,14 @@
   const ROOK_COMBAT_START_SCRIPT = [
     {
       speaker: 'VIRGIL',
-      text: 'Stay thy step! A Black Rook guards this hall. Move by the laws of the board - step one square in any direction, and strike it diagonally before it crushes thee along the ranks!',
+      text: 'Stay thy step! A Black Rook guards this hall. Command either thyself or my shade (click a piece or press Tab) - thou steppest one tile in any direction, while I glide diagonally as a Bishop!',
+    },
+  ];
+
+  const VIRGIL_FALLEN_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'My shade is scattered for a moment... Fight on alone, pilgrim, and strike the Rook from the diagonals!',
     },
   ];
 
@@ -287,6 +294,11 @@
         openDialogueSequence(ROOK_DEFEAT_SCRIPT, performance.now(), 240, false, () => {
           dungeonWorld.resetAfterDefeat();
         });
+      } else if (rookMove.capturesVirgil) {
+        soundFX.capture();
+        dungeonLanding.impactShake = 2.4;
+        dungeonLanding.landTime = performance.now();
+        openDialogueSequence(VIRGIL_FALLEN_SCRIPT, performance.now(), 180, false);
       } else {
         soundFX.move();
       }
@@ -715,6 +727,20 @@
     const inCombat =
       dungeonWorld.rook && dungeonWorld.rook.alive && dungeonWorld.rook.inCombat;
     if (inCombat) {
+      // Clicking Pawn or Virgil selects that piece to move
+      if (tile.r === dungeonWorld.pawn.r && tile.c === dungeonWorld.pawn.c) {
+        dungeonWorld.selectedUnit = 'pawn';
+        return;
+      }
+      if (
+        dungeonWorld.virgil &&
+        dungeonWorld.virgil.alive &&
+        tile.r === dungeonWorld.virgil.r &&
+        tile.c === dungeonWorld.virgil.c
+      ) {
+        dungeonWorld.selectedUnit = 'virgil';
+        return;
+      }
       executeDungeonCombatMove(tile.r, tile.c);
       return;
     }
@@ -796,9 +822,17 @@
         let canStep = false;
         if (tile && !rookTurnPending) {
           if (inCombat) {
-            canStep = dungeonWorld
-              .getPawnCombatMoves()
-              .some(m => m.r === tile.r && m.c === tile.c);
+            const onOwnPiece =
+              (tile.r === dungeonWorld.pawn.r && tile.c === dungeonWorld.pawn.c) ||
+              (dungeonWorld.virgil &&
+                dungeonWorld.virgil.alive &&
+                tile.r === dungeonWorld.virgil.r &&
+                tile.c === dungeonWorld.virgil.c);
+            canStep =
+              onOwnPiece ||
+              dungeonWorld
+                .getSelectedCombatMoves()
+                .some(m => m.r === tile.r && m.c === tile.c);
           } else {
             canStep =
               dungeonWorld.isAdjacentOrthogonal(tile.r, tile.c) &&
@@ -876,7 +910,7 @@
         rookTurnPending = false;
         rookIntroShown = false;
         dialogue.active = false;
-        // Place pawn near the Black Rook for instant combat testing
+        // Place pawn and Virgil near the Black Rook for instant combat testing
         if (dungeonWorld.rook) {
           const candidates = [
             [dungeonWorld.rook.r + 2, dungeonWorld.rook.c + 1],
@@ -889,6 +923,17 @@
               dungeonWorld.pawn = { r, c };
               dungeonWorld.camR = r;
               dungeonWorld.camC = c;
+              // Place Virgil beside pawn
+              for (const [vr, vc] of [[r, c - 1], [r - 1, c], [r + 1, c], [r, c + 1]]) {
+                if (
+                  dungeonWorld.isFloor(vr, vc) &&
+                  !(vr === dungeonWorld.rook.r && vc === dungeonWorld.rook.c)
+                ) {
+                  dungeonWorld.virgil.r = vr;
+                  dungeonWorld.virgil.c = vc;
+                  break;
+                }
+              }
               break;
             }
           }
@@ -918,7 +963,22 @@
         return;
       }
 
-      // In dungeon combat, pressing Space/Enter when diagonally adjacent strikes the Black Rook
+      // In dungeon combat, Tab / Q / E toggles between controlling Pawn and Virgil the Bishop
+      if (
+        phase === 'dungeon' &&
+        (k === 'tab' || k === 'q' || k === 'e') &&
+        dungeonWorld.rook &&
+        dungeonWorld.rook.alive &&
+        dungeonWorld.rook.inCombat &&
+        dungeonWorld.virgil &&
+        dungeonWorld.virgil.alive
+      ) {
+        e.preventDefault();
+        dungeonWorld.selectedUnit = dungeonWorld.selectedUnit === 'pawn' ? 'virgil' : 'pawn';
+        return;
+      }
+
+      // In dungeon combat, pressing Space/Enter strikes the Black Rook if selected unit can capture it
       if (
         phase === 'dungeon' &&
         (k === ' ' || k === 'enter') &&
@@ -926,7 +986,7 @@
         dungeonWorld.rook.alive &&
         dungeonWorld.rook.inCombat
       ) {
-        const cap = dungeonWorld.getPawnCombatMoves().find(m => m.isCapture);
+        const cap = dungeonWorld.getSelectedCombatMoves().find(m => m.isCapture);
         if (cap) {
           e.preventDefault();
           executeDungeonCombatMove(cap.r, cap.c);
@@ -952,6 +1012,7 @@
           const inCombat =
             dungeonWorld.rook && dungeonWorld.rook.alive && dungeonWorld.rook.inCombat;
           if (inCombat) {
+            dungeonWorld.selectedUnit = 'pawn';
             executeDungeonCombatMove(dungeonWorld.pawn.r + dr, dungeonWorld.pawn.c + dc);
           } else {
             if (dungeonWorld.tryStep(dr, dc)) soundFX.step();

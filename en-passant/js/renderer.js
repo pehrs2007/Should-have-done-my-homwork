@@ -730,11 +730,19 @@
         dungeonWorld.rook &&
         dungeonWorld.rook.alive &&
         dungeonWorld.rook.inCombat;
-      const pawnMoveMap = new Map();
+      const moveMap = new Map();
       const rookThreatSet = new Set();
+      let selectedPos = null;
       if (inCombat) {
-        for (const m of dungeonWorld.getPawnCombatMoves()) {
-          pawnMoveMap.set(`${m.r},${m.c}`, m);
+        const useVirgil =
+          dungeonWorld.selectedUnit === 'virgil' &&
+          dungeonWorld.virgil &&
+          dungeonWorld.virgil.alive;
+        selectedPos = useVirgil
+          ? { r: dungeonWorld.virgil.r, c: dungeonWorld.virgil.c }
+          : { r: dungeonWorld.pawn.r, c: dungeonWorld.pawn.c };
+        for (const m of dungeonWorld.getSelectedCombatMoves()) {
+          moveMap.set(`${m.r},${m.c}`, m);
         }
         for (const rm of dungeonWorld.getRookMoves()) {
           rookThreatSet.add(`${rm.r},${rm.c}`);
@@ -763,11 +771,15 @@
             this.hoverWorldTile &&
             this.hoverWorldTile.r === wr &&
             this.hoverWorldTile.c === wc;
-          const combatMove = inCombat ? pawnMoveMap.get(key) : null;
+          const isSelectedTile =
+            inCombat && selectedPos && selectedPos.r === wr && selectedPos.c === wc;
+          const combatMove = inCombat ? moveMap.get(key) : null;
           const isThreat = inCombat && rookThreatSet.has(key);
 
           let tint = null;
-          if (combatMove) {
+          if (isSelectedTile) {
+            tint = 'rgba(56, 189, 248, 0.55)';
+          } else if (combatMove) {
             if (combatMove.isCapture) {
               tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
             } else if (isThreat) {
@@ -828,8 +840,8 @@
           this._drawPixelShadow(rp.x, rp.y, rookPos.lift);
           const canCaptureRook =
             inCombat &&
-            Math.abs(dungeonWorld.rook.r - dungeonWorld.pawn.r) === 1 &&
-            Math.abs(dungeonWorld.rook.c - dungeonWorld.pawn.c) === 1;
+            moveMap.has(`${dungeonWorld.rook.r},${dungeonWorld.rook.c}`) &&
+            moveMap.get(`${dungeonWorld.rook.r},${dungeonWorld.rook.c}`).isCapture;
           const rookTint = canCaptureRook ? 'rgba(248, 113, 113, 0.32)' : null;
           this._drawPieceSprite({ type: 'r', color: 'b' }, rp.x, rp.y, rookPos.lift, rookTint, 0);
         } else {
