@@ -627,6 +627,21 @@
       bctx.fillRect(boxX + 2, boxY + 2, 1, boxH - 4);
       bctx.fillRect(boxX + boxW - 3, boxY + 2, 1, boxH - 4);
 
+      // Optional pure pixel-art speaker nameplate tab (e.g., "VIRGIL")
+      if (dialogue.speaker) {
+        const tagW = dialogue.speaker.length * 5 + 8;
+        const tagH = 11;
+        const tagX = boxX + 4;
+        const tagY = boxY - tagH + 1;
+        bctx.fillStyle = '#0a0e18';
+        bctx.fillRect(tagX, tagY, tagW, tagH);
+        bctx.fillStyle = '#e2e8f0';
+        bctx.fillRect(tagX, tagY, tagW, 1);
+        bctx.fillRect(tagX, tagY, 1, tagH);
+        bctx.fillRect(tagX + tagW - 1, tagY, 1, tagH);
+        PixelFont.drawPixelText(bctx, dialogue.speaker, tagX + 4, tagY + 3, '#facc15', 24, Infinity);
+      }
+
       PixelFont.drawPixelText(
         bctx,
         pageText,
@@ -749,12 +764,40 @@
         }
       }
 
-      // 2. Draw pixel shadow on floor + single white pawn (spinning during the 5s drop)
+      // 2. Draw depth-sorted pixel shadow + white pawn + Virgil the Bishop (within 5-tile vision)
       const pawnPos = this.worldToNative(curR, curC, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
-      if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
-        this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+      const virgilPos = dungeonWorld.updateVirgil(now);
+      const dungeonActors = [{ kind: 'pawn', depth: curR + curC }];
+      if (virgilPos && landed) {
+        const vDist = Math.hypot(virgilPos.r - curR, virgilPos.c - curC);
+        if (vDist <= visionRadius) {
+          dungeonActors.push({ kind: 'virgil', depth: virgilPos.r + virgilPos.c });
+        }
       }
-      this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+      dungeonActors.sort((a, b) => a.depth - b.depth);
+
+      for (const actor of dungeonActors) {
+        if (actor.kind === 'pawn') {
+          if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
+            this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+          }
+          this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+        } else {
+          const vp = this.worldToNative(virgilPos.r, virgilPos.c, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
+          this._drawPixelShadow(vp.x, vp.y, virgilPos.lift);
+          bctx.save();
+          bctx.globalAlpha = 0.86;
+          this._drawPieceSprite(
+            { type: 'b', color: 'w' },
+            vp.x,
+            vp.y,
+            virgilPos.lift,
+            'rgba(170, 220, 255, 0.34)',
+            0
+          );
+          bctx.restore();
+        }
+      }
 
       // 3. Dialogue box if active
       if (dialogue.active) {
@@ -885,10 +928,29 @@
         depth: pawnDepth,
       });
 
+      const virgilState = world.updateVirgil(now);
+      let virgilScreen = null;
+      if (virgilState) {
+        const vTileType = world.getTile(Math.round(virgilState.r), Math.round(virgilState.c));
+        const vZ = vTileType === 'sand' ? 1 : 0;
+        virgilScreen = this.worldToNative(virgilState.r, virgilState.c, world.camR, world.camC, vZ);
+        if (
+          virgilScreen.x >= -24 &&
+          virgilScreen.x <= this.bufW + 24 &&
+          virgilScreen.y >= -24 &&
+          virgilScreen.y <= this.bufH + 24
+        ) {
+          objects.push({
+            kind: 'virgil',
+            depth: virgilState.r + virgilState.c,
+          });
+        }
+      }
+
       // Sort all objects back-to-front in Painter's Order
       objects.sort((a, b) => a.depth - b.depth);
 
-      // 3. Draw depth-sorted gates, trees, stones, and pawn
+      // 3. Draw depth-sorted gates, trees, stones, Virgil, and pawn
       const treeImg = this.images.tree;
       const stoneImg = this.images.stone;
       const gateImg = this.images.gate;
@@ -900,6 +962,19 @@
         if (obj.kind === 'pawn') {
           this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
           this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+        } else if (obj.kind === 'virgil') {
+          this._drawPixelShadow(virgilScreen.x, virgilScreen.y, virgilState.lift);
+          bctx.save();
+          bctx.globalAlpha = 0.86;
+          this._drawPieceSprite(
+            { type: 'b', color: 'w' },
+            virgilScreen.x,
+            virgilScreen.y,
+            virgilState.lift,
+            'rgba(170, 220, 255, 0.34)',
+            0
+          );
+          bctx.restore();
         } else if (obj.kind === 'stone') {
           bctx.drawImage(stoneImg, obj.x, obj.y);
         } else if (obj.kind === 'gate') {

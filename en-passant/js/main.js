@@ -4,12 +4,60 @@
 (function (Skak) {
   const { ChessEngine, chooseAIMove, IsometricRenderer, OpenWorld, DungeonWorld, soundFX } = Skak;
 
-  const DIALOGUE_TEXT =
-    'Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost';
-  const GATE_DIALOGUE_TEXT = 'Abandon all hope, ye who enter here';
-  const DUNGEON_INTRO_TEXT =
-    'observe the shades of those who lived such undistinguished lives that they are refused entry either to Heaven or to Hell. Racing after a banner that never comes to a stop, these cowardly souls are repeatedly stung by flies and wasps, their blood and tears becoming food for the worms at their feet';
+  // Dante's Inferno post-chess narrative scripts
+  const FOREST_INTRO_SCRIPT = [
+    {
+      speaker: null,
+      text: 'Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost.',
+    },
+    {
+      speaker: null,
+      text: 'The board is shattered, the other pieces gone. Only a lone pawn remains in this savage wood.',
+    },
+  ];
+
+  const VIRGIL_MEET_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'Fear not, lone pawn. Not a living piece am I, though once I walked the board. I am Virgil, a shade sent to guide thee from this dark wood.',
+    },
+    {
+      speaker: 'VIRGIL',
+      text: 'The straight path back to the sunlit squares is barred. Another road thou must take to leave this wild place - downward, through the eternal realm.',
+    },
+    {
+      speaker: 'VIRGIL',
+      text: 'Walk on, and I shall follow at thy side. When the sky darkens and thunder breaks, the broken tiles of the old board will lead us to the Gate.',
+    },
+  ];
+
+  const STORM_WARNING_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'The heavens turn to iron and the air trembles. Hold fast, pilgrim - the threshold of the grieving city draws near.',
+    },
+  ];
+
+  const GATE_APPROACH_SCRIPT = [
+    {
+      speaker: null,
+      text: 'Abandon all hope, ye who enter here.',
+    },
+    {
+      speaker: 'VIRGIL',
+      text: 'Here must all distrust be left behind; all cowardice must here be dead. Step through the Gate, and I shall lead thee into the secret things.',
+    },
+  ];
+
+  const DUNGEON_INTRO_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'Observe the shades of those who lived such undistinguished lives that they are refused entry either to Heaven or to Hell. Racing after a banner that never comes to a stop, these cowardly souls are repeatedly stung by flies and wasps, their blood and tears becoming food for the worms at their feet.',
+    },
+  ];
+
   const TRIGGER_MOVES = 12;
+  const VIRGIL_SPAWN_STEPS = 16;
   const STORM_STEPS = 100;
   const GATE_STEPS_AFTER_THUNDER = 20;
   const CHEAT_CODE = 'virgil';
@@ -58,7 +106,9 @@
 
   const dialogue = {
     active: false,
-    text: DIALOGUE_TEXT,
+    speaker: null,
+    text: '',
+    queue: [],
     page: 0,
     centered: false,
     visibleChars: 0,
@@ -82,15 +132,57 @@
   };
 
   let gateDialogueShown = false;
+  let stormDialogueShown = false;
 
-  function openDialogue(text, now = performance.now(), delayMs = 120, centered = false, onComplete = null) {
-    dialogue.text = text;
+  function _loadDialogueEntry(entry, now, delayMs) {
+    dialogue.speaker = entry.speaker || null;
+    dialogue.text = entry.text;
     dialogue.page = 0;
-    dialogue.centered = centered;
-    dialogue.active = true;
     dialogue.visibleChars = 0;
     dialogue.lastCharTime = now + delayMs;
+  }
+
+  function openDialogueSequence(entries, now = performance.now(), delayMs = 120, centered = false, onComplete = null) {
+    if (!entries || entries.length === 0) return;
+    dialogue.queue = entries.slice(1);
+    dialogue.centered = centered;
+    dialogue.active = true;
     dialogue.onComplete = onComplete;
+    _loadDialogueEntry(entries[0], now, delayMs);
+  }
+
+  function spawnVirgilAhead(forceRelocate = false) {
+    if (world.virgil && !forceRelocate) return;
+    const dir = world.lastDir || { dr: -1, dc: 0 };
+    const dist = 5;
+    world.spawnVirgil(world.pawn.r + dir.dr * dist, world.pawn.c + dir.dc * dist, forceRelocate);
+    if (!forceRelocate) soundFX.promote();
+  }
+
+  function updateVirgilEncounter(now) {
+    if (!landingState.landed) return;
+
+    // Appear in the dark forest after walking VIRGIL_SPAWN_STEPS tiles
+    if (!world.virgil && world.stepsWalked >= VIRGIL_SPAWN_STEPS) {
+      spawnVirgilAhead(false);
+    }
+
+    if (!world.virgil || world.virgil.met) return;
+
+    const dist = Math.hypot(world.pawn.r - world.virgil.r, world.pawn.c - world.virgil.c);
+    // If player wanders away before meeting Virgil, gently relocate him ahead
+    if (dist > 14) {
+      spawnVirgilAhead(true);
+      return;
+    }
+
+    // Trigger Virgil's introduction when approaching within 2.5 tiles
+    if (dist <= 2.5 && !dialogue.active) {
+      world.virgil.met = true;
+      openDialogueSequence(VIRGIL_MEET_SCRIPT, now, 120, false, () => {
+        if (world.virgil) world.virgil.following = true;
+      });
+    }
   }
 
   function startDungeonDrop(now = performance.now()) {
@@ -109,7 +201,7 @@
     renderer.hoverWorldTile = null;
     dungeonWorld.generate(1321);
     phase = 'dungeonIntro';
-    openDialogue(DUNGEON_INTRO_TEXT, now, 220, true, () => {
+    openDialogueSequence(DUNGEON_INTRO_SCRIPT, now, 220, true, () => {
       startDungeonDrop(performance.now());
     });
   }
@@ -160,6 +252,7 @@
     storm.strikeStartTime = 0;
     storm.lastUpdate = 0;
     gateDialogueShown = false;
+    stormDialogueShown = false;
     soundFX.setRainLevel(0);
   }
 
@@ -171,6 +264,10 @@
     storm.lastUpdate = now;
     storm.nextStrikeTime = now + 1300;
     if (storm.drops.length === 0) initRainDrops();
+    if (!stormDialogueShown && !dialogue.active) {
+      stormDialogueShown = true;
+      openDialogueSequence(STORM_WARNING_SCRIPT, now, 260, false);
+    }
   }
 
   function updateStorm(now) {
@@ -223,12 +320,12 @@
       }
     }
 
-    // Open Dante's gate inscription dialogue when within 5 tiles of the Gate of Hell
+    // Open Dante's gate inscription & Virgil's Canto III words when within 5 tiles of the Gate of Hell
     if (world.gate && !gateDialogueShown && !dialogue.active) {
       const dist = Math.hypot(world.pawn.r - world.gate.r, world.pawn.c - world.gate.c);
       if (dist <= 5) {
         gateDialogueShown = true;
-        openDialogue(GATE_DIALOGUE_TEXT, now, 100);
+        openDialogueSequence(GATE_APPROACH_SCRIPT, now, 100, false);
       }
     }
 
@@ -468,8 +565,12 @@
       dialogue.page++;
       dialogue.visibleChars = 0;
       dialogue.lastCharTime = performance.now() + 80;
+    } else if (dialogue.queue.length > 0) {
+      const nextEntry = dialogue.queue.shift();
+      _loadDialogueEntry(nextEntry, performance.now(), 80);
     } else {
       dialogue.active = false;
+      dialogue.speaker = null;
       const cb = dialogue.onComplete;
       dialogue.onComplete = null;
       if (cb) cb();
@@ -620,6 +721,8 @@
       if (cheatBuffer.endsWith(CHEAT_CODE)) {
         cheatBuffer = '';
         skipToOpenWorld();
+        // Spawn Virgil nearby (4 tiles ahead) so you can immediately meet him
+        world.spawnVirgil(world.pawn.r - 4, world.pawn.c, true);
         return;
       }
       if (cheatBuffer.endsWith(STORM_CHEAT)) {
@@ -756,7 +859,7 @@
           landingState.landTime = now;
           soundFX.land();
 
-          openDialogue(DIALOGUE_TEXT, now, 220);
+          openDialogueSequence(FOREST_INTRO_SCRIPT, now, 220, false);
         }
       } else if (landingState.impactShake > 0) {
         const sinceLand = (now - landingState.landTime) / 1000;
@@ -764,6 +867,7 @@
       }
 
       tickDialogue(now);
+      updateVirgilEncounter(now);
       updateStorm(now);
       renderer.renderWorld(world, landingState, dialogue, flashAlpha, storm, now);
     } else if (phase === 'gateFade') {

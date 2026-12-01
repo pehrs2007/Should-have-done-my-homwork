@@ -50,6 +50,8 @@
       this.gate = null;
       this.gateSeen = false;
       this.gateTrailSeen = false;
+      // Virgil the Bishop NPC: { r, c, met, following, anim } or null
+      this.virgil = null;
       // Broken chess-tile trail leading to the gate (Map of "r,c" -> 'white'|'black'|'clear')
       this.trailTiles = new Map();
       // Smoothly interpolated visual pawn position
@@ -70,10 +72,31 @@
       this.gate = null;
       this.gateSeen = false;
       this.gateTrailSeen = false;
+      this.virgil = null;
       this.trailTiles.clear();
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
+    }
+
+    spawnVirgil(vr, vc, forceRelocate = false) {
+      if (this.virgil && !forceRelocate) return;
+      // Ensure Virgil's tile and immediate neighbors are dry and clear
+      for (let r = vr - 1; r <= vr + 1; r++) {
+        for (let c = vc - 1; c <= vc + 1; c++) {
+          const key = `${r},${c}`;
+          this.cache.set(key, 'grass');
+          this.treeCache.set(key, false);
+          this.stoneCache.set(key, false);
+        }
+      }
+      this.virgil = {
+        r: vr,
+        c: vc,
+        met: false,
+        following: false,
+        anim: null,
+      };
     }
 
     _invalidateArea(cr, cc, rad = 8) {
@@ -253,6 +276,10 @@
     isWalkable(r, c) {
       // The Gate of Hell tile can be stepped into to enter the dungeon
       if (this.gate && r === this.gate.r && c === this.gate.c) return true;
+      // Don't walk on top of Virgil while he is waiting to speak
+      if (this.virgil && !this.virgil.following && r === this.virgil.r && c === this.virgil.c) {
+        return false;
+      }
       return this.getTile(r, c) !== 'water' && !this.hasTree(r, c) && !this.hasStone(r, c);
     }
 
@@ -272,9 +299,12 @@
       const nc = this.pawn.c + dc;
       if (!this.isWalkable(nr, nc)) return false;
 
+      const prevR = this.pawn.r;
+      const prevC = this.pawn.c;
+
       this.anim = {
-        fromR: this.pawn.r,
-        fromC: this.pawn.c,
+        fromR: prevR,
+        fromC: prevC,
         toR: nr,
         toC: nc,
         startTime: performance.now(),
@@ -284,7 +314,44 @@
       this.pawn.c = nc;
       this.lastDir = { dr, dc };
       this.stepsWalked++;
+
+      // If Virgil is accompanying the player, he glides smoothly behind the pawn
+      if (this.virgil && this.virgil.following) {
+        const dist = Math.abs(this.virgil.r - nr) + Math.abs(this.virgil.c - nc);
+        if (dist > 1) {
+          this.virgil.anim = {
+            fromR: this.virgil.r,
+            fromC: this.virgil.c,
+            toR: prevR,
+            toC: prevC,
+            startTime: performance.now(),
+            duration: 170,
+          };
+          this.virgil.r = prevR;
+          this.virgil.c = prevC;
+        }
+      }
       return true;
+    }
+
+    updateVirgil(now) {
+      if (!this.virgil) return null;
+      let vr = this.virgil.r;
+      let vc = this.virgil.c;
+      let hop = 0;
+
+      if (this.virgil.anim) {
+        const t = Math.min(1, (now - this.virgil.anim.startTime) / this.virgil.anim.duration);
+        const ease = 1 - Math.pow(1 - t, 2);
+        vr = this.virgil.anim.fromR + (this.virgil.anim.toR - this.virgil.anim.fromR) * ease;
+        vc = this.virgil.anim.fromC + (this.virgil.anim.toC - this.virgil.anim.fromC) * ease;
+        hop = Math.round(Math.sin(t * Math.PI) * 2);
+        if (t >= 1) this.virgil.anim = null;
+      }
+
+      // Gentle ghostly hover (0..1 native pixel)
+      const hover = Math.round((Math.sin(now * 0.0035) + 1) * 0.5);
+      return { r: vr, c: vc, lift: hop + hover };
     }
 
     update(now) {

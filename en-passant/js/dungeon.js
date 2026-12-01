@@ -547,6 +547,7 @@
       this.seed = seed;
       this.dungeon = null;
       this.pawn = { r: 0, c: 0 };
+      this.virgil = null;
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
@@ -564,6 +565,23 @@
       this.anim = null;
       this.camR = sy;
       this.camC = sx;
+
+      // Place Virgil the Bishop beside the player on an adjacent floor tile in the Vestibule
+      const adj = [
+        [sy, sx - 1],
+        [sy - 1, sx],
+        [sy, sx + 1],
+        [sy + 1, sx],
+      ];
+      let vr = sy, vc = sx;
+      for (const [r, c] of adj) {
+        if (this.isFloor(r, c)) {
+          vr = r;
+          vc = c;
+          break;
+        }
+      }
+      this.virgil = { r: vr, c: vc, following: true, anim: null };
     }
 
     isFloor(r, c) {
@@ -588,9 +606,12 @@
       const nc = this.pawn.c + dc;
       if (!this.isWalkable(nr, nc)) return false;
 
+      const prevR = this.pawn.r;
+      const prevC = this.pawn.c;
+
       this.anim = {
-        fromR: this.pawn.r,
-        fromC: this.pawn.c,
+        fromR: prevR,
+        fromC: prevC,
         toR: nr,
         toC: nc,
         startTime: performance.now(),
@@ -598,7 +619,40 @@
       };
       this.pawn.r = nr;
       this.pawn.c = nc;
+
+      if (this.virgil && this.virgil.following) {
+        const dist = Math.abs(this.virgil.r - nr) + Math.abs(this.virgil.c - nc);
+        if (dist > 1) {
+          this.virgil.anim = {
+            fromR: this.virgil.r,
+            fromC: this.virgil.c,
+            toR: prevR,
+            toC: prevC,
+            startTime: performance.now(),
+            duration: 170,
+          };
+          this.virgil.r = prevR;
+          this.virgil.c = prevC;
+        }
+      }
       return true;
+    }
+
+    updateVirgil(now) {
+      if (!this.virgil) return null;
+      let vr = this.virgil.r;
+      let vc = this.virgil.c;
+      let hop = 0;
+      if (this.virgil.anim) {
+        const t = Math.min(1, (now - this.virgil.anim.startTime) / this.virgil.anim.duration);
+        const ease = 1 - Math.pow(1 - t, 2);
+        vr = this.virgil.anim.fromR + (this.virgil.anim.toR - this.virgil.anim.fromR) * ease;
+        vc = this.virgil.anim.fromC + (this.virgil.anim.toC - this.virgil.anim.fromC) * ease;
+        hop = Math.round(Math.sin(t * Math.PI) * 2);
+        if (t >= 1) this.virgil.anim = null;
+      }
+      const hover = Math.round((Math.sin(now * 0.0035) + 1) * 0.5);
+      return { r: vr, c: vc, lift: hop + hover };
     }
 
     update(now) {
