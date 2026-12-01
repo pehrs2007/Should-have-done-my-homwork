@@ -96,6 +96,7 @@
         met: false,
         following: false,
         anim: null,
+        spawnTime: performance.now(),
       };
     }
 
@@ -349,9 +350,10 @@
         if (t >= 1) this.virgil.anim = null;
       }
 
-      // Gentle ghostly hover (0..1 native pixel)
+      // Gentle ghostly hover (0..1 native pixel) + spectral fade-in alpha
       const hover = Math.round((Math.sin(now * 0.0035) + 1) * 0.5);
-      return { r: vr, c: vc, lift: hop + hover };
+      const fade = Math.min(1, Math.max(0, (now - (this.virgil.spawnTime || 0)) / 1100));
+      return { r: vr, c: vc, lift: hop + hover, fade };
     }
 
     update(now) {

@@ -581,7 +581,11 @@
           break;
         }
       }
-      this.virgil = { r: vr, c: vc, following: true, anim: null };
+      this.virgil = { r: vr, c: vc, following: true, anim: null, spawnTime: performance.now() };
+    }
+
+    resetVirgilFade(now = performance.now()) {
+      if (this.virgil) this.virgil.spawnTime = now;
     }
 
     isFloor(r, c) {
@@ -652,7 +656,8 @@
         if (t >= 1) this.virgil.anim = null;
       }
       const hover = Math.round((Math.sin(now * 0.0035) + 1) * 0.5);
-      return { r: vr, c: vc, lift: hop + hover };
+      const fade = Math.min(1, Math.max(0, (now - (this.virgil.spawnTime || 0)) / 1100));
+      return { r: vr, c: vc, lift: hop + hover, fade };
     }
 
     update(now) {

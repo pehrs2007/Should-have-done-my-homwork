@@ -784,18 +784,22 @@
           this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
         } else {
           const vp = this.worldToNative(virgilPos.r, virgilPos.c, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
-          this._drawPixelShadow(vp.x, vp.y, virgilPos.lift);
-          bctx.save();
-          bctx.globalAlpha = 0.86;
-          this._drawPieceSprite(
-            { type: 'b', color: 'w' },
-            vp.x,
-            vp.y,
-            virgilPos.lift,
-            'rgba(170, 220, 255, 0.34)',
-            0
-          );
-          bctx.restore();
+          const vFade = virgilPos.fade !== undefined ? virgilPos.fade : 1;
+          if (vFade > 0.01) {
+            bctx.save();
+            bctx.globalAlpha = vFade;
+            this._drawPixelShadow(vp.x, vp.y, virgilPos.lift);
+            bctx.globalAlpha = 0.86 * vFade;
+            this._drawPieceSprite(
+              { type: 'b', color: 'w' },
+              vp.x,
+              vp.y,
+              virgilPos.lift,
+              'rgba(170, 220, 255, 0.34)',
+              0
+            );
+            bctx.restore();
+          }
         }
       }
 
@@ -963,18 +967,22 @@
           this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
           this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
         } else if (obj.kind === 'virgil') {
-          this._drawPixelShadow(virgilScreen.x, virgilScreen.y, virgilState.lift);
-          bctx.save();
-          bctx.globalAlpha = 0.86;
-          this._drawPieceSprite(
-            { type: 'b', color: 'w' },
-            virgilScreen.x,
-            virgilScreen.y,
-            virgilState.lift,
-            'rgba(170, 220, 255, 0.34)',
-            0
-          );
-          bctx.restore();
+          const vFade = virgilState.fade !== undefined ? virgilState.fade : 1;
+          if (vFade > 0.01) {
+            bctx.save();
+            bctx.globalAlpha = vFade;
+            this._drawPixelShadow(virgilScreen.x, virgilScreen.y, virgilState.lift);
+            bctx.globalAlpha = 0.86 * vFade;
+            this._drawPieceSprite(
+              { type: 'b', color: 'w' },
+              virgilScreen.x,
+              virgilScreen.y,
+              virgilState.lift,
+              'rgba(170, 220, 255, 0.34)',
+              0
+            );
+            bctx.restore();
+          }
         } else if (obj.kind === 'stone') {
           bctx.drawImage(stoneImg, obj.x, obj.y);
         } else if (obj.kind === 'gate') {
@@ -1005,15 +1013,20 @@
         }
       }
 
-      // 4. Storm atmosphere: darkening + pixel-art Rain.png droplets + lightning flash
-      if (storm && storm.intensity > 0) {
-        // Dark stormy tint (briefly lifted during lightning flash)
-        const darkAlpha = Math.max(0, 0.44 * storm.intensity - storm.lightningAlpha * 0.35);
-        if (darkAlpha > 0) {
-          bctx.fillStyle = `rgba(6, 10, 24, ${darkAlpha})`;
-          bctx.fillRect(0, 0, this.bufW, this.bufH);
-        }
+      // 4. Forest darkness (dark already when the pawn falls) + storm rain + lightning lift
+      const stormIntensity = storm ? storm.intensity : 0;
+      const lightningAlpha = storm ? storm.lightningAlpha : 0;
+      const baseForestDark = 0.36;
+      const darkAlpha = Math.max(
+        0,
+        baseForestDark + 0.24 * stormIntensity - lightningAlpha * 0.45
+      );
+      if (darkAlpha > 0) {
+        bctx.fillStyle = `rgba(6, 10, 24, ${darkAlpha})`;
+        bctx.fillRect(0, 0, this.bufW, this.bufH);
+      }
 
+      if (storm && storm.intensity > 0) {
         // Pixel-art rain droplets using assets/Particles/Rain.png
         const rainImg = this.images.rain;
         if (rainImg && storm.drops.length > 0) {

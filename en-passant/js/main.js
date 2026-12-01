@@ -10,9 +10,12 @@
       speaker: null,
       text: 'Midway upon the journey of our life I found myself within a forest dark, for the straightforward pathway had been lost.',
     },
+  ];
+
+  const FOREST_FEAR_SCRIPT = [
     {
-      speaker: null,
-      text: 'The board is shattered, the other pieces gone. Only a lone pawn remains in this savage wood.',
+      speaker: 'PAWN',
+      text: 'Ah, how hard a thing it is to tell what a wild, rough, and stubborn wood this is, which in my thought renews the fear! So bitter is it, death is little more.',
     },
   ];
 
@@ -57,7 +60,8 @@
   ];
 
   const TRIGGER_MOVES = 12;
-  const VIRGIL_SPAWN_STEPS = 16;
+  const FOREST_FEAR_STEPS = 5;
+  const VIRGIL_SPAWN_STEPS = 10;
   const STORM_STEPS = 100;
   const GATE_STEPS_AFTER_THUNDER = 20;
   const CHEAT_CODE = 'virgil';
@@ -133,6 +137,7 @@
 
   let gateDialogueShown = false;
   let stormDialogueShown = false;
+  let fearDialogueShown = false;
 
   function _loadDialogueEntry(entry, now, delayMs) {
     dialogue.speaker = entry.speaker || null;
@@ -162,7 +167,13 @@
   function updateVirgilEncounter(now) {
     if (!landingState.landed) return;
 
-    // Appear in the dark forest after walking VIRGIL_SPAWN_STEPS tiles
+    // While wandering alone in the dark wood, the pawn quotes Dante's Canto I dread
+    if (!fearDialogueShown && world.stepsWalked >= FOREST_FEAR_STEPS && !dialogue.active) {
+      fearDialogueShown = true;
+      openDialogueSequence(FOREST_FEAR_SCRIPT, now, 120, false);
+    }
+
+    // Appear in the dark forest after walking 10 tiles (fades in smoothly)
     if (!world.virgil && world.stepsWalked >= VIRGIL_SPAWN_STEPS) {
       spawnVirgilAhead(false);
     }
@@ -253,6 +264,7 @@
     storm.lastUpdate = 0;
     gateDialogueShown = false;
     stormDialogueShown = false;
+    fearDialogueShown = false;
     soundFX.setRainLevel(0);
   }
 
@@ -721,8 +733,6 @@
       if (cheatBuffer.endsWith(CHEAT_CODE)) {
         cheatBuffer = '';
         skipToOpenWorld();
-        // Spawn Virgil nearby (4 tiles ahead) so you can immediately meet him
-        world.spawnVirgil(world.pawn.r - 4, world.pawn.c, true);
         return;
       }
       if (cheatBuffer.endsWith(STORM_CHEAT)) {
@@ -898,6 +908,7 @@
           dungeonLanding.spinAngle = 0;
           dungeonLanding.impactShake = 2.8;
           dungeonLanding.landTime = now;
+          dungeonWorld.resetVirgilFade(now);
           soundFX.land();
         }
       } else if (dungeonLanding.impactShake > 0) {
