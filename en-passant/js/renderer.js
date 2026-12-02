@@ -1157,8 +1157,14 @@
         }
       }
 
-      // Build unified Painter's-Order render list of elevated columns (cubes + slopes) and actors
-      const cellsToDraw = [];
+      // Build unified 3D isometric Painter's-Order render queue:
+      // Exact 3D voxel sort key:
+      //   block at (vr, vc, h)   -> depth + h * 2
+      //   actor at (vr, vc, elev)-> depth + elev * 2 + 1.5
+      // This guarantees same-level front cubes NEVER clip actor feet,
+      // higher back cliffs stay behind front actors, and higher front cliffs occlude lower actors!
+      const renderQueue = [];
+
       for (let wr = baseR - drawRadius; wr <= baseR + drawRadius; wr++) {
         for (let wc = baseC - drawRadius; wc <= baseC + drawRadius; wc++) {
           const cell = limboWorld.getCell(wr, wc);
@@ -1169,21 +1175,59 @@
           const isExplored = limboWorld.explored.has(key);
           if (!inVision && !isExplored) continue;
 
-          cellsToDraw.push({
+          const baseDepth = this.worldDepth(wr, wc, limboWorld.camR, limboWorld.camC);
+
+          if (cell.type === 'limboWater') {
+            renderQueue.push({
+              kind: 'water',
+              depth: baseDepth,
+              wr,
+              wc,
+              dist,
+              inVision,
+            });
+            continue;
+          }
+
+          // Foundation cubes (h = 0 .. cell.elev - 1)
+          for (let h = 0; h < cell.elev; h++) {
+            renderQueue.push({
+              kind: 'foundation',
+              depth: baseDepth + h * 2,
+              wr,
+              wc,
+              h,
+              dist,
+              inVision,
+            });
+          }
+
+          // Top cube or 2-wide slope at elevation cell.elev
+          renderQueue.push({
+            kind: 'topBlock',
+            depth: baseDepth + cell.elev * 2,
             wr,
             wc,
             key,
             cell,
             dist,
             inVision,
-            depth: this.worldDepth(wr, wc, limboWorld.camR, limboWorld.camC),
           });
+
+          if (limboWorld.hasPillar(wr, wc)) {
+            renderQueue.push({
+              kind: 'pillar',
+              depth: baseDepth + cell.elev * 2 + 1.5,
+              wr,
+              wc,
+              elev: cell.elev,
+              inVision,
+            });
+          }
         }
       }
-      cellsToDraw.sort((a, b) => a.depth - b.depth);
 
-      // Map actors onto their tile depth so high cliffs properly occlude lower tiles behind them
-      const actorEntries = [];
+      // Add Pawn, Virgil, NPCs, and Black Guardians with key = depth + elev * 2 + 1.5
       const pawnElev = limboWorld.getVisualElev(curR, curC);
       const pawnPos = this.worldToNative(
         curR,
@@ -1192,9 +1236,9 @@
         limboWorld.camC,
         camElevPx - Math.round(pawnElev * ELEV_STEP) - 4 + camDropShift
       );
-      actorEntries.push({
+      renderQueue.push({
         kind: 'pawn',
-        depth: this.worldDepth(curR, curC, limboWorld.camR, limboWorld.camC) + 0.15,
+        depth: this.worldDepth(curR, curC, limboWorld.camR, limboWorld.camC) + pawnElev * 2 + 1.5,
       });
 
       const virgilState = limboWorld.updateVirgil(now);
@@ -1210,9 +1254,9 @@
             limboWorld.camC,
             camElevPx - Math.round(vElev * ELEV_STEP) - 4 + camDropShift
           );
-          actorEntries.push({
+          renderQueue.push({
             kind: 'virgil',
-            depth: this.worldDepth(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC) + 0.15,
+            depth: this.worldDepth(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC) + vElev * 2 + 1.5,
           });
         }
       }
@@ -1228,9 +1272,9 @@
             limboWorld.camC,
             camElevPx - Math.round(nElev * ELEV_STEP) - 4 + camDropShift
           );
-          actorEntries.push({
+          renderQueue.push({
             kind: 'npc',
-            depth: this.worldDepth(npc.r, npc.c, limboWorld.camR, limboWorld.camC) + 0.15,
+            depth: this.worldDepth(npc.r, npc.c, limboWorld.camR, limboWorld.camC) + nElev * 2 + 1.5,
             npc,
             x: nPos.x,
             y: nPos.y,
@@ -1249,9 +1293,9 @@
             limboWorld.camC,
             camElevPx - Math.round(eElev * ELEV_STEP) - 4 + camDropShift
           );
-          actorEntries.push({
+          renderQueue.push({
             kind: 'enemy',
-            depth: this.worldDepth(eState.r, eState.c, limboWorld.camR, limboWorld.camC) + 0.15,
+            depth: this.worldDepth(eState.r, eState.c, limboWorld.camR, limboWorld.camC) + eElev * 2 + 1.5,
             enemy,
             x: ePos.x,
             y: ePos.y,
@@ -1260,17 +1304,52 @@
         }
       }
 
-      // Interleave terrain columns and actors strictly by depth so raised cliffs never clip wrongly
-      const renderQueue = [];
-      for (const ct of cellsToDraw) renderQueue.push({ kind: 'cell', depth: ct.depth, data: ct });
-      for (const ae of actorEntries) renderQueue.push(ae);
       renderQueue.sort((a, b) => a.depth - b.depth);
 
       const pillarImg = this.images.pillar;
 
       for (const item of renderQueue) {
-        if (item.kind === 'cell') {
-          const { wr, wc, key, cell, dist, inVision } = item.data;
+        if (item.kind === 'water') {
+          const basePos = this.worldToNative(
+            item.wr,
+            item.wc,
+            limboWorld.camR,
+            limboWorld.camC,
+            camElevPx + camDropShift
+          );
+          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 28 || basePos.y > this.bufH + 28) {
+            continue;
+          }
+          const wave = Math.round(Math.sin(now * 0.0024 + item.wr * 0.7 + item.wc * 0.5) * 0.85);
+          const waterTint = !item.inVision
+            ? 'rgba(0, 0, 0, 0.78)'
+            : item.dist > visionRadius - 0.8
+            ? 'rgba(0, 0, 0, 0.68)'
+            : item.dist > visionRadius - 1.8
+            ? 'rgba(0, 0, 0, 0.38)'
+            : null;
+          this._drawTintedTile('limboWater', basePos.x, basePos.y + 2 + wave, waterTint, false);
+        } else if (item.kind === 'foundation') {
+          const basePos = this.worldToNative(
+            item.wr,
+            item.wc,
+            limboWorld.camR,
+            limboWorld.camC,
+            camElevPx + camDropShift
+          );
+          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 28 || basePos.y > this.bufH + 28) {
+            continue;
+          }
+          const fogTint = !item.inVision
+            ? 'rgba(0, 0, 0, 0.78)'
+            : item.dist > visionRadius - 0.8
+            ? 'rgba(0, 0, 0, 0.68)'
+            : item.dist > visionRadius - 1.8
+            ? 'rgba(0, 0, 0, 0.40)'
+            : 'rgba(0, 0, 0, 0.18)';
+          this._drawTintedTile('cube_dungeonFloor', basePos.x, basePos.y - item.h * ELEV_STEP - 4, fogTint, true);
+        } else if (item.kind === 'topBlock') {
+          const { wr, wc, key, cell, dist, inVision } = item;
           const basePos = this.worldToNative(
             wr,
             wc,
@@ -1278,26 +1357,10 @@
             limboWorld.camC,
             camElevPx + camDropShift
           );
-
           if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 28 || basePos.y > this.bufH + 28) {
             continue;
           }
 
-          // Water tile at elevation 0
-          if (cell.type === 'limboWater') {
-            const wave = Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85);
-            const waterTint = !inVision
-              ? 'rgba(0, 0, 0, 0.78)'
-              : dist > visionRadius - 0.8
-              ? 'rgba(0, 0, 0, 0.68)'
-              : dist > visionRadius - 1.8
-              ? 'rgba(0, 0, 0, 0.38)'
-              : null;
-            this._drawTintedTile('limboWater', basePos.x, basePos.y + 2 + wave, waterTint, false);
-            continue;
-          }
-
-          // Compute tint for top block / slope
           const isHover =
             landed &&
             inVision &&
@@ -1348,22 +1411,8 @@
             tint = 'rgba(0, 0, 0, 0.08)';
           }
 
-          // 1) Draw foundation cubes underneath (0 .. elev - 1) using dark stone cube
-          const fogTint = !inVision
-            ? 'rgba(0, 0, 0, 0.78)'
-            : dist > visionRadius - 0.8
-            ? 'rgba(0, 0, 0, 0.68)'
-            : dist > visionRadius - 1.8
-            ? 'rgba(0, 0, 0, 0.40)'
-            : 'rgba(0, 0, 0, 0.18)';
-          for (let h = 0; h < cell.elev; h++) {
-            this._drawTintedTile('cube_dungeonFloor', basePos.x, basePos.y - h * ELEV_STEP - 4, fogTint, true);
-          }
-
-          // 2) Draw top cube OR 2-wide slope piece at elevation `cell.elev`
           const topY = basePos.y - cell.elev * ELEV_STEP - 4;
           if (cell.slope) {
-            // Rotate slope sprite orientation cleanly with camera rotation
             const slopeKey =
               cell.slope === 'S'
                 ? this.rotation % 2 === 0
@@ -1376,13 +1425,19 @@
           } else {
             this._drawTintedTile(`cube_${cell.type}`, basePos.x, topY, tint, true);
           }
-
-          if (limboWorld.hasPillar(wr, wc) && pillarImg) {
-            bctx.save();
-            bctx.globalAlpha = inVision ? 1.0 : 0.25;
-            bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, basePos.x, topY - 22, 16, 32);
-            bctx.restore();
-          }
+        } else if (item.kind === 'pillar' && pillarImg) {
+          const basePos = this.worldToNative(
+            item.wr,
+            item.wc,
+            limboWorld.camR,
+            limboWorld.camC,
+            camElevPx + camDropShift
+          );
+          const topY = basePos.y - item.elev * ELEV_STEP - 4;
+          bctx.save();
+          bctx.globalAlpha = item.inVision ? 1.0 : 0.25;
+          bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, basePos.x, topY - 22, 16, 32);
+          bctx.restore();
         } else if (item.kind === 'pawn') {
           if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
             this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
