@@ -1157,14 +1157,9 @@
         }
       }
 
-      // Build unified 3D isometric Painter's-Order render queue:
-      // Exact 3D voxel sort key:
-      //   block at (vr, vc, h)   -> depth + h * 2
-      //   actor at (vr, vc, elev)-> depth + elev * 2 + 1.5
-      // This guarantees same-level front cubes NEVER clip actor feet,
-      // higher back cliffs stay behind front actors, and higher front cliffs occlude lower actors!
-      const renderQueue = [];
-
+      // Collect visible/explored cells
+      const cellsToDraw = [];
+      let maxElev = 0;
       for (let wr = baseR - drawRadius; wr <= baseR + drawRadius; wr++) {
         for (let wc = baseC - drawRadius; wc <= baseC + drawRadius; wc++) {
           const cell = limboWorld.getCell(wr, wc);
@@ -1175,70 +1170,41 @@
           const isExplored = limboWorld.explored.has(key);
           if (!inVision && !isExplored) continue;
 
-          const baseDepth = this.worldDepth(wr, wc, limboWorld.camR, limboWorld.camC);
-
-          if (cell.type === 'limboWater') {
-            renderQueue.push({
-              kind: 'water',
-              depth: baseDepth,
-              wr,
-              wc,
-              dist,
-              inVision,
-            });
-            continue;
-          }
-
-          // Foundation cubes (h = 0 .. cell.elev - 1)
-          for (let h = 0; h < cell.elev; h++) {
-            renderQueue.push({
-              kind: 'foundation',
-              depth: baseDepth + h * 2,
-              wr,
-              wc,
-              h,
-              dist,
-              inVision,
-            });
-          }
-
-          // Top cube or 2-wide slope at elevation cell.elev
-          renderQueue.push({
-            kind: 'topBlock',
-            depth: baseDepth + cell.elev * 2,
+          if (cell.elev > maxElev) maxElev = cell.elev;
+          cellsToDraw.push({
             wr,
             wc,
             key,
             cell,
             dist,
             inVision,
+            depth: this.worldDepth(wr, wc, limboWorld.camR, limboWorld.camC),
           });
-
-          if (limboWorld.hasPillar(wr, wc)) {
-            renderQueue.push({
-              kind: 'pillar',
-              depth: baseDepth + cell.elev * 2 + 1.5,
-              wr,
-              wc,
-              elev: cell.elev,
-              inVision,
-            });
-          }
         }
       }
+      cellsToDraw.sort((a, b) => a.depth - b.depth);
 
-      // Add Pawn, Virgil, NPCs, and Black Guardians with key = depth + elev * 2 + 1.5
+      // Collect actors with their exact cube-top anchor (topY - 4 -> foot at topY + 5, center of REFCUBE top)
+      const actorsByElev = new Map();
+      const addActor = (elevLayer, entry) => {
+        const key = Math.max(0, Math.round(elevLayer));
+        if (key > maxElev) maxElev = key;
+        if (!actorsByElev.has(key)) actorsByElev.set(key, []);
+        actorsByElev.get(key).push(entry);
+      };
+
       const pawnElev = limboWorld.getVisualElev(curR, curC);
+      const pawnSortElev = limboWorld.getSortElev(curR, curC);
       const pawnPos = this.worldToNative(
         curR,
         curC,
         limboWorld.camR,
         limboWorld.camC,
-        camElevPx - Math.round(pawnElev * ELEV_STEP) - 4 + camDropShift
+        camElevPx - Math.round(pawnElev * ELEV_STEP) - 8 + camDropShift
       );
-      renderQueue.push({
+      addActor(pawnSortElev, {
         kind: 'pawn',
-        depth: this.worldDepth(curR, curC, limboWorld.camR, limboWorld.camC) + pawnElev * 2 + 1.5,
+        depth: this.worldDepth(curR, curC, limboWorld.camR, limboWorld.camC),
       });
 
       const virgilState = limboWorld.updateVirgil(now);
@@ -1252,11 +1218,11 @@
             virgilState.c,
             limboWorld.camR,
             limboWorld.camC,
-            camElevPx - Math.round(vElev * ELEV_STEP) - 4 + camDropShift
+            camElevPx - Math.round(vElev * ELEV_STEP) - 8 + camDropShift
           );
-          renderQueue.push({
+          addActor(limboWorld.getSortElev(virgilState.r, virgilState.c), {
             kind: 'virgil',
-            depth: this.worldDepth(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC) + vElev * 2 + 1.5,
+            depth: this.worldDepth(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC),
           });
         }
       }
@@ -1270,11 +1236,11 @@
             npc.c,
             limboWorld.camR,
             limboWorld.camC,
-            camElevPx - Math.round(nElev * ELEV_STEP) - 4 + camDropShift
+            camElevPx - Math.round(nElev * ELEV_STEP) - 8 + camDropShift
           );
-          renderQueue.push({
+          addActor(limboWorld.getSortElev(npc.r, npc.c), {
             kind: 'npc',
-            depth: this.worldDepth(npc.r, npc.c, limboWorld.camR, limboWorld.camC) + nElev * 2 + 1.5,
+            depth: this.worldDepth(npc.r, npc.c, limboWorld.camR, limboWorld.camC),
             npc,
             x: nPos.x,
             y: nPos.y,
@@ -1291,11 +1257,11 @@
             eState.c,
             limboWorld.camR,
             limboWorld.camC,
-            camElevPx - Math.round(eElev * ELEV_STEP) - 4 + camDropShift
+            camElevPx - Math.round(eElev * ELEV_STEP) - 8 + camDropShift
           );
-          renderQueue.push({
+          addActor(limboWorld.getSortElev(eState.r, eState.c), {
             kind: 'enemy',
-            depth: this.worldDepth(eState.r, eState.c, limboWorld.camR, limboWorld.camC) + eElev * 2 + 1.5,
+            depth: this.worldDepth(eState.r, eState.c, limboWorld.camR, limboWorld.camC),
             enemy,
             x: ePos.x,
             y: ePos.y,
@@ -1304,52 +1270,17 @@
         }
       }
 
-      renderQueue.sort((a, b) => a.depth - b.depth);
-
+      // Render strictly layer-by-layer by elevation (e = 0 .. maxElev):
+      // All cubes/slopes at height e draw BEFORE actors standing on height e (zero clipping!),
+      // while taller cliffs (e + 1) draw AFTER lower actors (true 3D occlusion!).
       const pillarImg = this.images.pillar;
 
-      for (const item of renderQueue) {
-        if (item.kind === 'water') {
-          const basePos = this.worldToNative(
-            item.wr,
-            item.wc,
-            limboWorld.camR,
-            limboWorld.camC,
-            camElevPx + camDropShift
-          );
-          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 28 || basePos.y > this.bufH + 28) {
-            continue;
-          }
-          const wave = Math.round(Math.sin(now * 0.0024 + item.wr * 0.7 + item.wc * 0.5) * 0.85);
-          const waterTint = !item.inVision
-            ? 'rgba(0, 0, 0, 0.78)'
-            : item.dist > visionRadius - 0.8
-            ? 'rgba(0, 0, 0, 0.68)'
-            : item.dist > visionRadius - 1.8
-            ? 'rgba(0, 0, 0, 0.38)'
-            : null;
-          this._drawTintedTile('limboWater', basePos.x, basePos.y + 2 + wave, waterTint, false);
-        } else if (item.kind === 'foundation') {
-          const basePos = this.worldToNative(
-            item.wr,
-            item.wc,
-            limboWorld.camR,
-            limboWorld.camC,
-            camElevPx + camDropShift
-          );
-          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 28 || basePos.y > this.bufH + 28) {
-            continue;
-          }
-          const fogTint = !item.inVision
-            ? 'rgba(0, 0, 0, 0.78)'
-            : item.dist > visionRadius - 0.8
-            ? 'rgba(0, 0, 0, 0.68)'
-            : item.dist > visionRadius - 1.8
-            ? 'rgba(0, 0, 0, 0.40)'
-            : 'rgba(0, 0, 0, 0.18)';
-          this._drawTintedTile('cube_dungeonFloor', basePos.x, basePos.y - item.h * ELEV_STEP - 4, fogTint, true);
-        } else if (item.kind === 'topBlock') {
-          const { wr, wc, key, cell, dist, inVision } = item;
+      for (let layer = 0; layer <= maxElev; layer++) {
+        // Sub-pass A: terrain cubes / water / slopes at elevation `layer`
+        for (const ct of cellsToDraw) {
+          const { wr, wc, key, cell, dist, inVision } = ct;
+          if (cell.elev < layer) continue;
+
           const basePos = this.worldToNative(
             wr,
             wc,
@@ -1357,10 +1288,40 @@
             limboWorld.camC,
             camElevPx + camDropShift
           );
-          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 28 || basePos.y > this.bufH + 28) {
+          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 32 || basePos.y > this.bufH + 32) {
             continue;
           }
 
+          if (cell.type === 'limboWater') {
+            if (layer !== 0) continue;
+            const wave = Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85);
+            const waterTint = !inVision
+              ? 'rgba(0, 0, 0, 0.78)'
+              : dist > visionRadius - 0.8
+              ? 'rgba(0, 0, 0, 0.68)'
+              : dist > visionRadius - 1.8
+              ? 'rgba(0, 0, 0, 0.38)'
+              : null;
+            this._drawTintedTile('limboWater', basePos.x, basePos.y + 2 + wave, waterTint, false);
+            continue;
+          }
+
+          const blockY = basePos.y - layer * ELEV_STEP - 4;
+
+          if (layer < cell.elev) {
+            // Foundation cube underneath a higher terrace
+            const fogTint = !inVision
+              ? 'rgba(0, 0, 0, 0.78)'
+              : dist > visionRadius - 0.8
+              ? 'rgba(0, 0, 0, 0.68)'
+              : dist > visionRadius - 1.8
+              ? 'rgba(0, 0, 0, 0.40)'
+              : 'rgba(0, 0, 0, 0.18)';
+            this._drawTintedTile('cube_dungeonFloor', basePos.x, blockY, fogTint, true);
+            continue;
+          }
+
+          // Top cube or 2-wide slope at layer === cell.elev
           const isHover =
             landed &&
             inVision &&
@@ -1411,7 +1372,6 @@
             tint = 'rgba(0, 0, 0, 0.08)';
           }
 
-          const topY = basePos.y - cell.elev * ELEV_STEP - 4;
           if (cell.slope) {
             const slopeKey =
               cell.slope === 'S'
@@ -1421,64 +1381,75 @@
                 : this.rotation % 2 === 0
                 ? `slopeE_${cell.type}`
                 : `slopeS_${cell.type}`;
-            this._drawTintedTile(slopeKey, basePos.x, topY, tint, true);
+            this._drawTintedTile(slopeKey, basePos.x, blockY, tint, true);
           } else {
-            this._drawTintedTile(`cube_${cell.type}`, basePos.x, topY, tint, true);
+            this._drawTintedTile(`cube_${cell.type}`, basePos.x, blockY, tint, true);
           }
-        } else if (item.kind === 'pillar' && pillarImg) {
-          const basePos = this.worldToNative(
-            item.wr,
-            item.wc,
-            limboWorld.camR,
-            limboWorld.camC,
-            camElevPx + camDropShift
-          );
-          const topY = basePos.y - item.elev * ELEV_STEP - 4;
-          bctx.save();
-          bctx.globalAlpha = item.inVision ? 1.0 : 0.25;
-          bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, basePos.x, topY - 22, 16, 32);
-          bctx.restore();
-        } else if (item.kind === 'pawn') {
-          if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
-            this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+
+          if (limboWorld.hasPillar(wr, wc) && pillarImg) {
+            addActor(layer, {
+              kind: 'pillar',
+              depth: ct.depth,
+              x: basePos.x,
+              y: blockY - 24,
+              inVision,
+            });
           }
-          this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
-        } else if (item.kind === 'virgil' && virgilScreen) {
-          const vFade = virgilState.fade !== undefined ? virgilState.fade : 1;
-          if (vFade > 0.01) {
+        }
+
+        // Sub-pass B: all actors & pillars standing on elevation `layer`, sorted back-to-front
+        const layerActors = actorsByElev.get(layer);
+        if (!layerActors) continue;
+        layerActors.sort((a, b) => a.depth - b.depth);
+
+        for (const item of layerActors) {
+          if (item.kind === 'pillar' && pillarImg) {
             bctx.save();
-            bctx.globalAlpha = vFade;
-            this._drawPixelShadow(virgilScreen.x, virgilScreen.y, virgilState.lift);
-            bctx.globalAlpha = 0.86 * vFade;
+            bctx.globalAlpha = item.inVision ? 1.0 : 0.25;
+            bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, item.x, item.y, 16, 32);
+            bctx.restore();
+          } else if (item.kind === 'pawn') {
+            if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
+              this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+            }
+            this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
+          } else if (item.kind === 'virgil' && virgilScreen) {
+            const vFade = virgilState.fade !== undefined ? virgilState.fade : 1;
+            if (vFade > 0.01) {
+              bctx.save();
+              bctx.globalAlpha = vFade;
+              this._drawPixelShadow(virgilScreen.x, virgilScreen.y, virgilState.lift);
+              bctx.globalAlpha = 0.86 * vFade;
+              this._drawPieceSprite(
+                { type: 'b', color: 'w' },
+                virgilScreen.x,
+                virgilScreen.y,
+                virgilState.lift,
+                'rgba(170, 220, 255, 0.34)',
+                0
+              );
+              bctx.restore();
+            }
+          } else if (item.kind === 'npc') {
+            const nHover = Math.round((Math.sin(now * 0.0028 + item.npc.r) + 1) * 0.5);
+            this._drawPixelShadow(item.x, item.y, nHover);
+            bctx.save();
+            bctx.globalAlpha = 0.88;
+            this._drawPieceSprite(item.npc.piece, item.x, item.y, nHover, item.npc.tint, 0);
+            bctx.restore();
+          } else if (item.kind === 'enemy') {
+            this._drawPixelShadow(item.x, item.y, item.lift);
+            const capMove = inCombat ? moveMap.get(`${item.enemy.r},${item.enemy.c}`) : null;
+            const enemyTint = capMove && capMove.isCapture ? 'rgba(248, 113, 113, 0.34)' : null;
             this._drawPieceSprite(
-              { type: 'b', color: 'w' },
-              virgilScreen.x,
-              virgilScreen.y,
-              virgilState.lift,
-              'rgba(170, 220, 255, 0.34)',
+              { type: item.enemy.type, color: 'b' },
+              item.x,
+              item.y,
+              item.lift,
+              enemyTint,
               0
             );
-            bctx.restore();
           }
-        } else if (item.kind === 'npc') {
-          const nHover = Math.round((Math.sin(now * 0.0028 + item.npc.r) + 1) * 0.5);
-          this._drawPixelShadow(item.x, item.y, nHover);
-          bctx.save();
-          bctx.globalAlpha = 0.88;
-          this._drawPieceSprite(item.npc.piece, item.x, item.y, nHover, item.npc.tint, 0);
-          bctx.restore();
-        } else if (item.kind === 'enemy') {
-          this._drawPixelShadow(item.x, item.y, item.lift);
-          const capMove = inCombat ? moveMap.get(`${item.enemy.r},${item.enemy.c}`) : null;
-          const enemyTint = capMove && capMove.isCapture ? 'rgba(248, 113, 113, 0.34)' : null;
-          this._drawPieceSprite(
-            { type: item.enemy.type, color: 'b' },
-            item.x,
-            item.y,
-            item.lift,
-            enemyTint,
-            0
-          );
         }
       }
 
