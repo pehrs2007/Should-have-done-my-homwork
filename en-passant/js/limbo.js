@@ -1,7 +1,13 @@
-// First Circle of Hell: Limbo (Canto IV)
-// Features Murky River Acheron, Dark Ashy Bank, Pale Misty Meadow,
-// the Noble Castle with generated textured stone walls, and classical NPCs.
+// Randomly Generated Roguelike Limbo (First Circle of Hell — Canto IV)
+// Powered by the domasx2/dungeon-generator room/corridor engine, with:
+// - Limbo biomes per room (Ashy Bank + River Acheron, Pale Misty Meadow, Noble Castle)
+// - Spread-out classical NPCs (Charon, Homer, Socrates, Plato) granting roguelike blessings
+// - Multiple roaming chess enemies (Black Rooks, Black Bishops, Black Knights)
+// - Controllable Pawn + Virgil the Bishop turn-based chess combat
+// - 5-tile active vision + explored roguelike fog-of-war memory + descending floors
 (function (Skak) {
+  const { Dungeon } = Skak;
+
   function hash2D(ix, iy, seed) {
     let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
     n = (n ^ (n >>> 13)) >>> 0;
@@ -12,83 +18,200 @@
   class LimboWorld {
     constructor() {
       this.seed = 1304;
+      this.depth = 1;
+      this.dungeon = null;
+      this.tileTypes = new Map(); // "r,c" -> 'limboGrass'|'limboBank'|'limboWater'|'dungeonFloor'
+      this.pillars = new Set();
+      this.stones = new Set();
+      this.explored = new Set();
+      this.visionRadius = 5;
+
       this.pawn = { r: 0, c: 0 };
       this.virgil = null;
+      this.selectedUnit = 'pawn';
+      this.npcs = [];
+      this.enemies = [];
+      this.stairs = null;
+
       this.anim = null;
       this.camR = 0;
       this.camC = 0;
-      this.npcs = [];
-      this.walls = new Set();
-      this.pillars = new Set();
-      this.castleCenter = { r: -11, c: 0 };
-      this.reset();
     }
 
-    reset() {
-      this.pawn = { r: 4, c: 0 };
-      this.camR = 4;
-      this.camC = 0;
+    generate(seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, depth = 1) {
+      this.seed = seed || 1304;
+      this.depth = depth;
+      this.tileTypes.clear();
+      this.pillars.clear();
+      this.stones.clear();
+      this.explored.clear();
+      this.npcs = [];
+      this.enemies = [];
+      this.selectedUnit = 'pawn';
+      if (depth === 1) this.visionRadius = 5;
+
+      const d = new Dungeon({
+        size: [76, 76],
+        rooms: {
+          initial: { min_size: [4, 4], max_size: [5, 5], max_exits: 2 },
+          any: { min_size: [3, 3], max_size: [6, 6], max_exits: 4 },
+        },
+        max_corridor_length: 6,
+        min_corridor_length: 2,
+        corridor_density: 0.55,
+        interconnects: 2,
+        max_interconnect_length: 9,
+        room_count: 15,
+        seed: this.seed,
+      });
+      d.generate();
+      this.dungeon = d;
+
+      const [sx, sy] = d.start_pos;
+      this.pawn = { r: sy, c: sx };
       this.anim = null;
+      this.camR = sy;
+      this.camC = sx;
+
+      // Assign Limbo biomes to each generated room & corridor
+      const bigRooms = [];
+      for (let i = 0; i < d.children.length; i++) {
+        const piece = d.children[i];
+        const isInitial = piece === d.initial_room;
+        const isRoom = piece.size[0] >= 5 && piece.size[1] >= 5;
+
+        let biome = 'dungeonFloor';
+        if (isInitial) {
+          biome = 'limboBank';
+        } else if (isRoom) {
+          const rRoll = hash2D(piece.position[0], piece.position[1], this.seed + 31);
+          if (rRoll < 0.45) biome = 'limboGrass';
+          else if (rRoll < 0.72) biome = 'dungeonFloor';
+          else biome = 'limboBank';
+          bigRooms.push(piece);
+        } else {
+          biome = hash2D(piece.position[0], piece.position[1], this.seed + 59) < 0.5
+            ? 'dungeonFloor'
+            : 'limboBank';
+        }
+
+        for (let ly = 0; ly < piece.size[1]; ly++) {
+          for (let lx = 0; lx < piece.size[0]; lx++) {
+            if (piece.walls.get([lx, ly]) === false) {
+              const gx = piece.position[0] + lx;
+              const gy = piece.position[1] + ly;
+              this.tileTypes.set(`${gy},${gx}`, biome);
+            }
+          }
+        }
+      }
+
+      // Add a small border of Murky River Acheron water tiles adjacent to Ashy Bank edges
+      for (const [key, t] of Array.from(this.tileTypes.entries())) {
+        if (t !== 'limboBank') continue;
+        const [r, c] = key.split(',').map(Number);
+        for (const [dr, dc] of [[1, 0], [0, 1]]) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (!this.isFloor(nr, nc) && hash2D(nr, nc, this.seed + 83) < 0.55) {
+            this.tileTypes.set(`${nr},${nc}`, 'limboWater');
+          }
+        }
+      }
+
+      // Place Virgil beside the player
+      const adj = [[sy, sx - 1], [sy - 1, sx], [sy, sx + 1], [sy + 1, sx]];
+      let vr = sy, vc = sx;
+      for (const [r, c] of adj) {
+        if (this.isFloor(r, c)) {
+          vr = r;
+          vc = c;
+          break;
+        }
+      }
       this.virgil = {
-        r: 5,
-        c: 0,
+        r: vr,
+        c: vc,
+        alive: true,
         following: true,
         anim: null,
         spawnTime: performance.now(),
       };
 
-      // Build the Noble Castle walls around (-11, 0): radius 5x5 courtyard with southern gateway
-      this.walls.clear();
-      this.pillars.clear();
-      const cr = this.castleCenter.r;
-      const cc = this.castleCenter.c;
-      const halfR = 5;
-      const halfC = 5;
+      // Sort non-initial rooms by distance from start_pos
+      bigRooms.sort((a, b) => {
+        const [ax, ay] = a.global_pos(a.get_center_pos());
+        const [bx, by] = b.global_pos(b.get_center_pos());
+        return Math.hypot(ay - sy, ax - sx) - Math.hypot(by - sy, bx - sx);
+      });
 
-      for (let r = cr - halfR; r <= cr + halfR; r++) {
-        for (let c = cc - halfC; c <= cc + halfC; c++) {
-          const onBorder =
-            r === cr - halfR || r === cr + halfR || c === cc - halfC || c === cc + halfC;
-          if (!onBorder) continue;
-          // Open 3-tile grand southern gateway at (cr + halfR, cc - 1..cc + 1)
-          if (r === cr + halfR && Math.abs(c - cc) <= 1) continue;
-          this.walls.add(`${r},${c}`);
+      // Place Descent Stairs in the farthest room
+      const farthest = bigRooms[bigRooms.length - 1];
+      if (farthest) {
+        const [fx, fy] = farthest.global_pos(farthest.get_center_pos());
+        this.stairs = { r: fy, c: fx };
+        this.tileTypes.set(`${fy},${fx}`, 'dungeonFloor');
+      } else {
+        this.stairs = null;
+      }
+
+      // Helper to pick a free tile inside a room
+      const occupied = new Set([`${sy},${sx}`, `${vr},${vc}`]);
+      if (this.stairs) occupied.add(`${this.stairs.r},${this.stairs.c}`);
+
+      const pickFreeTileInRoom = room => {
+        const [cx, cy] = room.global_pos(room.get_center_pos());
+        const candidates = [
+          [cy, cx],
+          [cy - 1, cx], [cy + 1, cx], [cy, cx - 1], [cy, cx + 1],
+          [cy - 1, cx - 1], [cy + 1, cx + 1],
+        ];
+        for (const [r, c] of candidates) {
+          const k = `${r},${c}`;
+          if (this.isFloor(r, c) && !occupied.has(k)) {
+            occupied.add(k);
+            return { r, c };
+          }
+        }
+        return null;
+      };
+
+      // Spread NPCs out across different rooms!
+      // 1. Charon near the starting Ashy Shore room
+      if (d.initial_room) {
+        const pos = pickFreeTileInRoom(d.initial_room);
+        if (pos) {
+          this.npcs.push({
+            id: 'charon',
+            name: 'CHARON',
+            piece: { type: 'b', color: 'b' },
+            tint: 'rgba(130, 145, 165, 0.28)',
+            r: pos.r,
+            c: pos.c,
+            spoke: false,
+            blessing: null,
+            lines: [
+              {
+                speaker: 'CHARON',
+                text: 'Woe to you, wicked souls! Yet thou, living pawn, hast crossed the Acheron into the shifting halls of Limbo.',
+              },
+              {
+                speaker: 'CHARON',
+                text: 'Seek the scattered poets in the dark chambers, beware the black guardians, and find the stairs descending deeper.',
+              },
+            ],
+          });
         }
       }
 
-      // Flanking stone pillars at the Noble Castle gateway
-      this.pillars.add(`${cr + halfR + 1},${cc - 2}`);
-      this.pillars.add(`${cr + halfR + 1},${cc + 2}`);
-
-      // Classical Limbo NPCs (Canto IV: Charon by Acheron + virtuous poets/philosophers in the Noble Castle)
-      this.npcs = [
-        {
-          id: 'charon',
-          name: 'CHARON',
-          piece: { type: 'b', color: 'b' },
-          tint: 'rgba(130, 145, 165, 0.28)',
-          r: 6,
-          c: -2,
-          spoke: false,
-          lines: [
-            {
-              speaker: 'CHARON',
-              text: 'Woe to you, wicked souls! Hope never to see Heaven. Yet thou, living pawn, art borne across the Acheron by a higher will.',
-            },
-            {
-              speaker: 'CHARON',
-              text: 'Walk northward across the ashy bank into the pale meadow. The Noble Castle of the First Circle awaits.',
-            },
-          ],
-        },
+      // 2. Homer, Socrates, and Plato spread across distinct rooms
+      const npcTemplates = [
         {
           id: 'homer',
           name: 'HOMER',
           piece: { type: 'k', color: 'w' },
-          tint: 'rgba(220, 232, 255, 0.34)',
-          r: cr - 1,
-          c: cc,
-          spoke: false,
+          tint: 'rgba(220, 232, 255, 0.36)',
+          blessing: 'restoreVirgil',
           lines: [
             {
               speaker: 'HOMER',
@@ -96,7 +219,7 @@
             },
             {
               speaker: 'HOMER',
-              text: 'Welcome, lone pawn, to the Noble Castle of Limbo. I am Homer, sovereign poet, and these halls shelter those who lived by wisdom before the light.',
+              text: 'I am Homer. Take heart, lone pawn - my verse strengthens Virgil at thy side against the black towers of this circle.',
             },
           ],
         },
@@ -104,18 +227,16 @@
           id: 'socrates',
           name: 'SOCRATES',
           piece: { type: 'n', color: 'w' },
-          tint: 'rgba(205, 225, 255, 0.34)',
-          r: cr + 1,
-          c: cc - 3,
-          spoke: false,
+          tint: 'rgba(205, 225, 255, 0.36)',
+          blessing: 'vision',
           lines: [
             {
               speaker: 'SOCRATES',
-              text: 'Here there is no lamentation, only sighs that make the eternal air tremble.',
+              text: 'Here there is no lamentation, only sighs that make the eternal air tremble. Without hope we live in longing.',
             },
             {
               speaker: 'SOCRATES',
-              text: 'We suffer no flame nor lash - only this sorrow: that without hope we live in longing.',
+              text: 'Take the clarity of reason, pilgrim - thy sight shall reach further into the gloom of Limbo.',
             },
           ],
         },
@@ -123,26 +244,96 @@
           id: 'plato',
           name: 'PLATO',
           piece: { type: 'r', color: 'w' },
-          tint: 'rgba(205, 225, 255, 0.34)',
-          r: cr + 1,
-          c: cc + 3,
-          spoke: false,
+          tint: 'rgba(205, 225, 255, 0.36)',
+          blessing: 'revealStairs',
           lines: [
             {
               speaker: 'PLATO',
-              text: 'High walls guard this hemisphere of soft light amid the gloom of the First Circle.',
+              text: 'These shifting chambers echo the Noble Castle of the First Circle. Look beyond the shadows on the wall.',
             },
             {
               speaker: 'PLATO',
-              text: 'Rest here a while, pilgrim. Beyond Limbo the descent grows steeper, and the nine circles wait below.',
+              text: 'I have revealed the way to the glowing descent in the farthest hall. Go forth when thou art ready.',
             },
           ],
         },
       ];
+
+      // Pick well-spaced rooms for NPCs and enemies
+      const usableRooms = bigRooms.slice(0, Math.max(0, bigRooms.length - 1));
+      const npcRoomIndices = new Set();
+      for (let i = 0; i < npcTemplates.length && usableRooms.length > 0; i++) {
+        const idx = Math.min(
+          usableRooms.length - 1,
+          Math.floor(((i + 0.5) * usableRooms.length) / npcTemplates.length)
+        );
+        npcRoomIndices.add(idx);
+        const pos = pickFreeTileInRoom(usableRooms[idx]);
+        if (pos) {
+          this.npcs.push({
+            ...npcTemplates[i],
+            r: pos.r,
+            c: pos.c,
+            spoke: false,
+          });
+        }
+      }
+
+      // Spawn roguelike Black Chess Guardians (Rooks, Bishops, Knights) in remaining rooms + boss room
+      const enemyTypes = ['r', 'b', 'n', 'r', 'b'];
+      let enemyCount = 0;
+      const maxEnemies = Math.min(5, 3 + Math.floor(this.depth / 2));
+
+      for (let i = 0; i < bigRooms.length && enemyCount < maxEnemies; i++) {
+        if (npcRoomIndices.has(i) && bigRooms.length > 4) continue;
+        const pos = pickFreeTileInRoom(bigRooms[i]);
+        if (!pos) continue;
+        const distFromStart = Math.hypot(pos.r - sy, pos.c - sx);
+        if (distFromStart < 5) continue;
+
+        const type = enemyTypes[(enemyCount + this.depth - 1) % enemyTypes.length];
+        this.enemies.push({
+          id: `enemy_${enemyCount}`,
+          type,
+          r: pos.r,
+          c: pos.c,
+          alive: true,
+          alerted: false,
+          anim: null,
+        });
+        enemyCount++;
+      }
+
+      // Decorate room corners with occasional pillars and stones (never blocking paths)
+      for (const room of bigRooms) {
+        const x1 = room.position[0] + 1;
+        const y1 = room.position[1] + 1;
+        const x2 = room.position[0] + room.size[0] - 2;
+        const y2 = room.position[1] + room.size[1] - 2;
+        if (room.size[0] >= 6 && room.size[1] >= 6) {
+          const corners = [[y1, x1], [y1, x2]];
+          for (const [pr, pc] of corners) {
+            const k = `${pr},${pc}`;
+            if (this.isFloor(pr, pc) && !occupied.has(k) && hash2D(pr, pc, this.seed + 401) < 0.45) {
+              this.pillars.add(k);
+              occupied.add(k);
+            }
+          }
+        }
+      }
+
+      this.markExplored();
     }
 
-    hasWall(r, c) {
-      return this.walls.has(`${r},${c}`);
+    isFloor(r, c) {
+      if (!this.dungeon) return false;
+      return this.dungeon.walls.get([c, r]) === false;
+    }
+
+    getTile(r, c) {
+      const k = `${r},${c}`;
+      if (this.tileTypes.has(k)) return this.tileTypes.get(k);
+      return this.isFloor(r, c) ? 'dungeonFloor' : null;
     }
 
     hasPillar(r, c) {
@@ -153,51 +344,15 @@
       return this.npcs.find(n => n.r === r && n.c === c) || null;
     }
 
-    // Tile types: 'limboWater' | 'limboBank' | 'limboGrass' | 'dungeonFloor'
-    getTile(r, c) {
-      const cr = this.castleCenter.r;
-      const cc = this.castleCenter.c;
-
-      // Inside or under the Noble Castle walls: stone floor
-      if (Math.abs(r - cr) <= 5 && Math.abs(c - cc) <= 5) {
-        return 'dungeonFloor';
-      }
-
-      // Stone walkway leading from the meadow straight through the gateway
-      if (c === cc && r >= cr + 5 && r <= 3) {
-        return 'dungeonFloor';
-      }
-
-      // River Acheron meanders along the southern edge (r >= 7 + meander)
-      const meander = Math.round(Math.sin(c * 0.28) * 1.4);
-      if (r >= 8 + meander) {
-        return 'limboWater';
-      }
-      // Ashy dark shoreline bank bordering Acheron
-      if (r >= 5 + meander) {
-        return 'limboBank';
-      }
-
-      // Pale misty grass meadow everywhere else in Limbo
-      return 'limboGrass';
-    }
-
-    hasStone(r, c) {
-      const tile = this.getTile(r, c);
-      if (tile !== 'limboBank' && tile !== 'limboGrass') return false;
-      if (Math.abs(r - this.pawn.r) + Math.abs(c - this.pawn.c) <= 1) return false;
-      if (Math.abs(c - this.castleCenter.c) <= 2 && r >= this.castleCenter.r + 5 && r <= 7) {
-        return false;
-      }
-      if (this.hasWall(r, c) || this.hasPillar(r, c) || this.getNpcAt(r, c)) return false;
-      return hash2D(r, c, this.seed + 71) < 0.035;
+    getEnemyAt(r, c) {
+      return this.enemies.find(e => e.alive && e.r === r && e.c === c) || null;
     }
 
     isWalkable(r, c) {
-      if (this.hasWall(r, c) || this.hasPillar(r, c)) return false;
+      if (!this.isFloor(r, c)) return false;
+      if (this.hasPillar(r, c)) return false;
       if (this.getNpcAt(r, c)) return false;
-      if (this.getTile(r, c) === 'limboWater') return false;
-      if (this.hasStone(r, c)) return false;
+      if (this.getEnemyAt(r, c)) return false;
       return true;
     }
 
@@ -205,6 +360,146 @@
       return Math.abs(r - this.pawn.r) + Math.abs(c - this.pawn.c) === 1;
     }
 
+    markExplored() {
+      const pr = this.pawn.r;
+      const pc = this.pawn.c;
+      const rad = this.visionRadius;
+      for (let r = pr - rad; r <= pr + rad; r++) {
+        for (let c = pc - rad; c <= pc + rad; c++) {
+          if (Math.hypot(r - pr, c - pc) <= rad) {
+            this.explored.add(`${r},${c}`);
+          }
+        }
+      }
+    }
+
+    revealStairsArea() {
+      if (!this.stairs) return;
+      for (let r = this.stairs.r - 3; r <= this.stairs.r + 3; r++) {
+        for (let c = this.stairs.c - 3; c <= this.stairs.c + 3; c++) {
+          this.explored.add(`${r},${c}`);
+        }
+      }
+    }
+
+    // Active combat whenever any living enemy is alerted / within vision radius
+    getActiveEnemies() {
+      const active = [];
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        const dist = Math.hypot(e.r - this.pawn.r, e.c - this.pawn.c);
+        if (dist <= this.visionRadius) e.alerted = true;
+        if (e.alerted && dist <= this.visionRadius + 4) {
+          active.push(e);
+        }
+      }
+      return active;
+    }
+
+    isInCombat() {
+      return this.getActiveEnemies().length > 0;
+    }
+
+    // Legal Pawn moves in combat: 1 tile orthogonally (empty), plus 1-tile diagonal captures onto enemies
+    getPawnCombatMoves() {
+      const moves = [];
+      const pr = this.pawn.r;
+      const pc = this.pawn.c;
+
+      for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const nr = pr + dr;
+        const nc = pc + dc;
+        if (!this.isWalkable(nr, nc)) continue;
+        if (this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c) continue;
+        moves.push({ r: nr, c: nc, isCapture: false });
+      }
+
+      for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+        const nr = pr + dr;
+        const nc = pc + dc;
+        const enemy = this.getEnemyAt(nr, nc);
+        if (enemy) {
+          moves.push({ r: nr, c: nc, isCapture: true, target: enemy });
+        }
+      }
+      return moves;
+    }
+
+    // Legal Virgil moves in combat: standard chess Bishop (slides diagonally)
+    getVirgilCombatMoves() {
+      if (!this.virgil || !this.virgil.alive) return [];
+      const moves = [];
+      for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+        let nr = this.virgil.r + dr;
+        let nc = this.virgil.c + dc;
+        while (this.isFloor(nr, nc) && !this.hasPillar(nr, nc) && !this.getNpcAt(nr, nc)) {
+          if (nr === this.pawn.r && nc === this.pawn.c) break;
+          const enemy = this.getEnemyAt(nr, nc);
+          if (enemy) {
+            moves.push({ r: nr, c: nc, isCapture: true, target: enemy });
+            break;
+          }
+          moves.push({ r: nr, c: nc, isCapture: false });
+          nr += dr;
+          nc += dc;
+        }
+      }
+      return moves;
+    }
+
+    getSelectedCombatMoves() {
+      if (this.selectedUnit === 'virgil' && this.virgil && this.virgil.alive) {
+        return this.getVirgilCombatMoves();
+      }
+      return this.getPawnCombatMoves();
+    }
+
+    // Chess legal moves for a black enemy ('r' rook, 'b' bishop, 'n' knight)
+    getEnemyMoves(enemy) {
+      if (!enemy || !enemy.alive) return [];
+      const moves = [];
+
+      if (enemy.type === 'n') {
+        const jumps = [
+          [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+          [1, -2], [1, 2], [2, -1], [2, 1],
+        ];
+        for (const [dr, dc] of jumps) {
+          const nr = enemy.r + dr;
+          const nc = enemy.c + dc;
+          if (!this.isFloor(nr, nc) || this.hasPillar(nr, nc) || this.getNpcAt(nr, nc)) continue;
+          if (this.getEnemyAt(nr, nc)) continue;
+          const capturesPawn = nr === this.pawn.r && nc === this.pawn.c;
+          const capturesVirgil =
+            this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c;
+          moves.push({ r: nr, c: nc, capturesPawn, capturesVirgil });
+        }
+        return moves;
+      }
+
+      const dirs =
+        enemy.type === 'b'
+          ? [[-1, -1], [-1, 1], [1, -1], [1, 1]]
+          : [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+      for (const [dr, dc] of dirs) {
+        let nr = enemy.r + dr;
+        let nc = enemy.c + dc;
+        while (this.isFloor(nr, nc) && !this.hasPillar(nr, nc) && !this.getNpcAt(nr, nc)) {
+          if (this.getEnemyAt(nr, nc)) break;
+          const capturesPawn = nr === this.pawn.r && nc === this.pawn.c;
+          const capturesVirgil =
+            this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c;
+          moves.push({ r: nr, c: nc, capturesPawn, capturesVirgil });
+          if (capturesPawn || capturesVirgil) break;
+          nr += dr;
+          nc += dc;
+        }
+      }
+      return moves;
+    }
+
+    // Free exploration step (when no enemy is in combat)
     tryStep(dr, dc) {
       if (Math.abs(dr) + Math.abs(dc) !== 1) return false;
       if (this.anim) return false;
@@ -226,8 +521,9 @@
       };
       this.pawn.r = nr;
       this.pawn.c = nc;
+      this.markExplored();
 
-      if (this.virgil && this.virgil.following) {
+      if (this.virgil && this.virgil.alive && this.virgil.following) {
         const dist = Math.abs(this.virgil.r - nr) + Math.abs(this.virgil.c - nc);
         if (dist > 1) {
           this.virgil.anim = {
@@ -245,11 +541,129 @@
       return true;
     }
 
+    // Combat move for selected unit ('pawn' or 'virgil')
+    tryCombatMove(tr, tc) {
+      if (this.anim || (this.virgil && this.virgil.anim)) return null;
+      const unit =
+        this.selectedUnit === 'virgil' && this.virgil && this.virgil.alive ? 'virgil' : 'pawn';
+      const legal = (unit === 'virgil' ? this.getVirgilCombatMoves() : this.getPawnCombatMoves()).find(
+        m => m.r === tr && m.c === tc
+      );
+      if (!legal) return null;
+
+      if (unit === 'virgil') {
+        this.virgil.anim = {
+          fromR: this.virgil.r,
+          fromC: this.virgil.c,
+          toR: tr,
+          toC: tc,
+          startTime: performance.now(),
+          duration: 180,
+        };
+        this.virgil.r = tr;
+        this.virgil.c = tc;
+      } else {
+        this.anim = {
+          fromR: this.pawn.r,
+          fromC: this.pawn.c,
+          toR: tr,
+          toC: tc,
+          startTime: performance.now(),
+          duration: 145,
+        };
+        this.pawn.r = tr;
+        this.pawn.c = tc;
+        this.markExplored();
+      }
+
+      if (legal.isCapture && legal.target) {
+        legal.target.alive = false;
+        legal.target.alerted = false;
+        if (!this.isInCombat()) {
+          this.selectedUnit = 'pawn';
+          // Restore Virgil if he scattered during the fight
+          if (this.virgil && !this.virgil.alive) {
+            this.virgil.alive = true;
+            this.virgil.r = this.pawn.r;
+            this.virgil.c = this.pawn.c;
+            this.virgil.spawnTime = performance.now();
+          }
+        }
+      }
+
+      return { ...legal, unit };
+    }
+
+    // All active alerted enemies take their chess turn
+    performEnemyTurns() {
+      const active = this.getActiveEnemies();
+      let capturedPawn = false;
+      let capturedVirgil = false;
+      let anyMoved = false;
+
+      for (const enemy of active) {
+        if (!enemy.alive || capturedPawn) continue;
+        const moves = this.getEnemyMoves(enemy);
+        if (moves.length === 0) continue;
+
+        let chosen = moves.find(m => m.capturesPawn) || moves.find(m => m.capturesVirgil);
+        if (!chosen) {
+          let bestScore = -Infinity;
+          for (const m of moves) {
+            const dist = Math.abs(m.r - this.pawn.r) + Math.abs(m.c - this.pawn.c);
+            const aligned =
+              enemy.type === 'r'
+                ? m.r === this.pawn.r || m.c === this.pawn.c
+                  ? 1
+                  : 0
+                : enemy.type === 'b'
+                ? Math.abs(m.r - this.pawn.r) === Math.abs(m.c - this.pawn.c)
+                  ? 1
+                  : 0
+                : 0;
+            const pawnDiagDanger =
+              Math.abs(m.r - this.pawn.r) === 1 && Math.abs(m.c - this.pawn.c) === 1 ? 1 : 0;
+            const score = aligned * 10 - dist * 2 - pawnDiagDanger * 12 + Math.random() * 0.6;
+            if (score > bestScore) {
+              bestScore = score;
+              chosen = m;
+            }
+          }
+        }
+
+        if (chosen) {
+          enemy.anim = {
+            fromR: enemy.r,
+            fromC: enemy.c,
+            toR: chosen.r,
+            toC: chosen.c,
+            startTime: performance.now(),
+            duration: 200,
+          };
+          enemy.r = chosen.r;
+          enemy.c = chosen.c;
+          anyMoved = true;
+
+          if (chosen.capturesPawn) capturedPawn = true;
+          if (chosen.capturesVirgil && this.virgil) {
+            this.virgil.alive = false;
+            capturedVirgil = true;
+            if (this.selectedUnit === 'virgil') this.selectedUnit = 'pawn';
+          }
+        }
+      }
+
+      return { anyMoved, capturedPawn, capturedVirgil };
+    }
+
+    resetVirgilFade(now = performance.now()) {
+      if (this.virgil) this.virgil.spawnTime = now;
+    }
+
     update(now) {
       let curR = this.pawn.r;
       let curC = this.pawn.c;
       let hop = 0;
-
       if (this.anim) {
         const t = Math.min(1, (now - this.anim.startTime) / this.anim.duration);
         const ease = 1 - Math.pow(1 - t, 2);
@@ -258,14 +672,13 @@
         hop = Math.round(Math.sin(t * Math.PI) * 3);
         if (t >= 1) this.anim = null;
       }
-
       this.camR += (curR - this.camR) * 0.18;
       this.camC += (curC - this.camC) * 0.18;
       return { curR, curC, hop };
     }
 
     updateVirgil(now) {
-      if (!this.virgil) return null;
+      if (!this.virgil || !this.virgil.alive) return null;
       let vr = this.virgil.r;
       let vc = this.virgil.c;
       let hop = 0;
@@ -280,6 +693,21 @@
       const hover = Math.round((Math.sin(now * 0.0035) + 1) * 0.5);
       const fade = Math.min(1, Math.max(0, (now - (this.virgil.spawnTime || 0)) / 1100));
       return { r: vr, c: vc, lift: hop + hover, fade };
+    }
+
+    updateEnemy(enemy, now) {
+      let er = enemy.r;
+      let ec = enemy.c;
+      let hop = 0;
+      if (enemy.anim) {
+        const t = Math.min(1, (now - enemy.anim.startTime) / enemy.anim.duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        er = enemy.anim.fromR + (enemy.anim.toR - enemy.anim.fromR) * ease;
+        ec = enemy.anim.fromC + (enemy.anim.toC - enemy.anim.fromC) * ease;
+        hop = Math.round(Math.sin(t * Math.PI) * 2);
+        if (t >= 1) enemy.anim = null;
+      }
+      return { r: er, c: ec, lift: hop };
     }
   }
 

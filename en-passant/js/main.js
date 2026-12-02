@@ -324,14 +324,30 @@
     return true;
   }
 
+  function startLimboDrop(now = performance.now(), depth = 1) {
+    phase = 'limbo';
+    if (rookTurnTimer) {
+      clearTimeout(rookTurnTimer);
+      rookTurnTimer = null;
+    }
+    rookTurnPending = false;
+    rookIntroShown = false;
+    limboWorld.generate((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, depth);
+    dungeonDropStartTime = now;
+    dungeonLanding.landed = false;
+    dungeonLanding.fallHeight = 260;
+    dungeonLanding.spinAngle = 0;
+    dungeonLanding.impactShake = 0;
+    dungeonLanding.landTime = 0;
+  }
+
   function enterDungeonIntro(now = performance.now()) {
     resetStorm();
     clearSelection();
     renderer.hoverWorldTile = null;
-    dungeonWorld.generate(1321);
     phase = 'dungeonIntro';
     openDialogueSequence(DUNGEON_INTRO_SCRIPT, now, 220, true, () => {
-      startDungeonDrop(performance.now());
+      startLimboDrop(performance.now(), 1);
     });
   }
 
@@ -733,43 +749,146 @@
     }
   }
 
-  function enterLimbo(now = performance.now()) {
+  function enterLimbo(now = performance.now(), depth = 1, skipDrop = false) {
     resetStorm();
     clearSelection();
     renderer.hoverWorldTile = null;
-    limboWorld.reset();
+    if (rookTurnTimer) {
+      clearTimeout(rookTurnTimer);
+      rookTurnTimer = null;
+    }
+    rookTurnPending = false;
+    limboWorld.generate((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, depth);
     phase = 'limbo';
-    soundFX.promote();
-    openDialogueSequence(LIMBO_ARRIVAL_SCRIPT, now, 220, false);
+    if (skipDrop) {
+      dungeonLanding.landed = true;
+      dungeonLanding.fallHeight = 0;
+      dungeonLanding.spinAngle = 0;
+      dungeonLanding.impactShake = 0;
+      soundFX.promote();
+      openDialogueSequence(LIMBO_ARRIVAL_SCRIPT, now, 180, false);
+    } else {
+      startLimboDrop(now, depth);
+    }
   }
 
-  function checkLimboPortal() {
+  function applyNpcBlessing(npc) {
+    if (!npc || !npc.blessing) return;
+    if (npc.blessing === 'vision') {
+      limboWorld.visionRadius = Math.max(limboWorld.visionRadius, 7);
+      limboWorld.markExplored();
+      soundFX.promote();
+    } else if (npc.blessing === 'revealStairs') {
+      limboWorld.revealStairsArea();
+      soundFX.promote();
+    } else if (npc.blessing === 'restoreVirgil') {
+      if (limboWorld.virgil && !limboWorld.virgil.alive) {
+        limboWorld.virgil.alive = true;
+        limboWorld.virgil.r = limboWorld.pawn.r;
+        limboWorld.virgil.c = limboWorld.pawn.c;
+        limboWorld.virgil.spawnTime = performance.now();
+      }
+      soundFX.promote();
+    }
+  }
+
+  function checkLimboStairs() {
     if (
-      dungeonWorld.rook &&
-      !dungeonWorld.rook.alive &&
-      dungeonWorld.pawn.r === dungeonWorld.rook.homeR &&
-      dungeonWorld.pawn.c === dungeonWorld.rook.homeC
+      limboWorld.stairs &&
+      !limboWorld.isInCombat() &&
+      limboWorld.pawn.r === limboWorld.stairs.r &&
+      limboWorld.pawn.c === limboWorld.stairs.c
     ) {
-      enterLimbo(performance.now());
+      soundFX.promote();
+      startLimboDrop(performance.now(), limboWorld.depth + 1);
       return true;
     }
     return false;
   }
 
+  function executeLimboCombatMove(tr, tc) {
+    if (rookTurnPending || dialogue.active) return false;
+    const res = limboWorld.tryCombatMove(tr, tc);
+    if (!res) return false;
+
+    if (res.isCapture) {
+      soundFX.capture();
+      dungeonLanding.impactShake = 2.6;
+      dungeonLanding.landTime = performance.now();
+      if (!limboWorld.isInCombat()) {
+        checkLimboStairs();
+        return true;
+      }
+    } else {
+      soundFX.step();
+    }
+
+    if (!limboWorld.isInCombat()) {
+      checkLimboStairs();
+      return true;
+    }
+
+    rookTurnPending = true;
+    if (rookTurnTimer) clearTimeout(rookTurnTimer);
+    rookTurnTimer = setTimeout(() => {
+      rookTurnPending = false;
+      rookTurnTimer = null;
+      if (phase !== 'limbo') return;
+      const turn = limboWorld.performEnemyTurns();
+      if (turn.capturedPawn) {
+        soundFX.capture();
+        dungeonLanding.impactShake = 3.2;
+        dungeonLanding.landTime = performance.now();
+        openDialogueSequence(ROOK_DEFEAT_SCRIPT, performance.now(), 220, false, () => {
+          enterLimbo(performance.now(), 1, true);
+        });
+      } else if (turn.capturedVirgil) {
+        soundFX.capture();
+        dungeonLanding.impactShake = 2.4;
+        dungeonLanding.landTime = performance.now();
+        openDialogueSequence(VIRGIL_FALLEN_SCRIPT, performance.now(), 180, false);
+      } else if (turn.anyMoved) {
+        soundFX.move();
+      }
+    }, 290);
+
+    return true;
+  }
+
   function handleLimboClick(tile) {
+    if (!dungeonLanding.landed) return;
     if (dialogue.active) {
       advanceOrCloseDialogue();
       return;
     }
-    if (!tile) return;
+    if (!tile || rookTurnPending) return;
 
-    // Clicking an NPC within 3 tiles talks to them
+    const inCombat = limboWorld.isInCombat();
+    if (inCombat) {
+      if (tile.r === limboWorld.pawn.r && tile.c === limboWorld.pawn.c) {
+        limboWorld.selectedUnit = 'pawn';
+        return;
+      }
+      if (
+        limboWorld.virgil &&
+        limboWorld.virgil.alive &&
+        tile.r === limboWorld.virgil.r &&
+        tile.c === limboWorld.virgil.c
+      ) {
+        limboWorld.selectedUnit = 'virgil';
+        return;
+      }
+      executeLimboCombatMove(tile.r, tile.c);
+      return;
+    }
+
+    // Clicking an NPC within 3.5 tiles talks to them
     const npc = limboWorld.getNpcAt(tile.r, tile.c);
     if (npc) {
       const dist = Math.hypot(limboWorld.pawn.r - npc.r, limboWorld.pawn.c - npc.c);
       if (dist <= 3.5) {
         npc.spoke = true;
-        openDialogueSequence(npc.lines, performance.now(), 90, false);
+        openDialogueSequence(npc.lines, performance.now(), 90, false, () => applyNpcBlessing(npc));
       }
       return;
     }
@@ -779,20 +898,30 @@
       const dc = tile.c - limboWorld.pawn.c;
       if (limboWorld.tryStep(dr, dc)) {
         soundFX.step();
+        checkLimboStairs();
       }
     }
   }
 
   function checkLimboNpcProximity(now) {
-    if (dialogue.active) return;
+    if (!dungeonLanding.landed || dialogue.active || limboWorld.isInCombat()) return;
     for (const npc of limboWorld.npcs) {
       if (npc.spoke) continue;
       const dist = Math.hypot(limboWorld.pawn.r - npc.r, limboWorld.pawn.c - npc.c);
       if (dist <= 2.1) {
         npc.spoke = true;
-        openDialogueSequence(npc.lines, now, 120, false);
+        openDialogueSequence(npc.lines, now, 120, false, () => applyNpcBlessing(npc));
         break;
       }
+    }
+  }
+
+  function triggerLimboCombatCheck(now) {
+    if (!dungeonLanding.landed || dialogue.active) return;
+    if (limboWorld.isInCombat() && !rookIntroShown) {
+      rookIntroShown = true;
+      soundFX.check();
+      openDialogueSequence(ROOK_COMBAT_START_SCRIPT, now, 100, false);
     }
   }
 
@@ -889,16 +1018,34 @@
       renderer.hoverWorldTile = null;
       canvas.style.cursor = 'pointer';
     } else if (phase === 'limbo') {
-      if (dialogue.active) {
+      if (!dungeonLanding.landed) {
+        renderer.hoverWorldTile = null;
+        canvas.style.cursor = 'default';
+      } else if (dialogue.active) {
         renderer.hoverWorldTile = null;
         canvas.style.cursor = 'pointer';
       } else {
         const tile = renderer.hitTestLimbo(e.clientX, e.clientY, limboWorld);
         renderer.hoverWorldTile = tile;
-        const canInteract =
-          tile &&
-          (limboWorld.getNpcAt(tile.r, tile.c) ||
-            (limboWorld.isAdjacentOrthogonal(tile.r, tile.c) && limboWorld.isWalkable(tile.r, tile.c)));
+        const inCombat = limboWorld.isInCombat();
+        let canInteract = false;
+        if (tile && !rookTurnPending) {
+          if (inCombat) {
+            const onOwn =
+              (tile.r === limboWorld.pawn.r && tile.c === limboWorld.pawn.c) ||
+              (limboWorld.virgil &&
+                limboWorld.virgil.alive &&
+                tile.r === limboWorld.virgil.r &&
+                tile.c === limboWorld.virgil.c);
+            canInteract =
+              onOwn ||
+              limboWorld.getSelectedCombatMoves().some(m => m.r === tile.r && m.c === tile.c);
+          } else {
+            canInteract =
+              Boolean(limboWorld.getNpcAt(tile.r, tile.c)) ||
+              (limboWorld.isAdjacentOrthogonal(tile.r, tile.c) && limboWorld.isWalkable(tile.r, tile.c));
+          }
+        }
         canvas.style.cursor = canInteract ? 'pointer' : 'default';
       }
     } else if (phase === 'dungeon') {
@@ -1038,7 +1185,7 @@
       }
       if (cheatBuffer.endsWith(LIMBO_CHEAT)) {
         cheatBuffer = '';
-        enterLimbo(performance.now());
+        enterLimbo(performance.now(), 1, true);
         return;
       }
     }
@@ -1055,13 +1202,35 @@
 
     if (phase === 'world' || phase === 'dungeon' || phase === 'limbo') {
       if (phase === 'world' && !landingState.landed) return;
-      if (phase === 'dungeon' && !dungeonLanding.landed) return;
+      if ((phase === 'dungeon' || phase === 'limbo') && !dungeonLanding.landed) return;
       if (dialogue.active) {
         if (k === ' ' || k === 'enter') {
           e.preventDefault();
           advanceOrCloseDialogue();
         }
         return;
+      }
+
+      // In roguelike Limbo combat, Tab / Q / E toggles between Pawn and Virgil the Bishop
+      if (
+        phase === 'limbo' &&
+        (k === 'tab' || k === 'q' || k === 'e') &&
+        limboWorld.isInCombat() &&
+        limboWorld.virgil &&
+        limboWorld.virgil.alive
+      ) {
+        e.preventDefault();
+        limboWorld.selectedUnit = limboWorld.selectedUnit === 'pawn' ? 'virgil' : 'pawn';
+        return;
+      }
+
+      if (phase === 'limbo' && (k === ' ' || k === 'enter') && limboWorld.isInCombat()) {
+        const cap = limboWorld.getSelectedCombatMoves().find(m => m.isCapture);
+        if (cap) {
+          e.preventDefault();
+          executeLimboCombatMove(cap.r, cap.c);
+          return;
+        }
       }
 
       // In dungeon combat, Tab / Q / E toggles between controlling Pawn and Virgil the Bishop
@@ -1110,7 +1279,15 @@
             checkGateEntry();
           }
         } else if (phase === 'limbo') {
-          if (limboWorld.tryStep(dr, dc)) soundFX.step();
+          if (limboWorld.isInCombat()) {
+            limboWorld.selectedUnit = 'pawn';
+            executeLimboCombatMove(limboWorld.pawn.r + dr, limboWorld.pawn.c + dc);
+          } else {
+            if (limboWorld.tryStep(dr, dc)) {
+              soundFX.step();
+              checkLimboStairs();
+            }
+          }
         } else {
           const inCombat =
             dungeonWorld.rook && dungeonWorld.rook.alive && dungeonWorld.rook.inCombat;
@@ -1249,9 +1426,33 @@
       triggerDungeonCombatCheck(now);
       renderer.renderDungeon(dungeonWorld, dungeonLanding, dialogue, now);
     } else if (phase === 'limbo') {
+      if (!dungeonLanding.landed) {
+        const dropElapsed = (now - dungeonDropStartTime) / 1000;
+        const t = Math.min(1, dropElapsed / DUNGEON_DROP_DURATION);
+        dungeonLanding.fallHeight = Math.round(260 * (1 - t * t));
+        dungeonLanding.spinAngle = Math.floor(dropElapsed * 14) * (Math.PI / 4);
+
+        if (t >= 1) {
+          dungeonLanding.landed = true;
+          dungeonLanding.fallHeight = 0;
+          dungeonLanding.spinAngle = 0;
+          dungeonLanding.impactShake = 2.8;
+          dungeonLanding.landTime = now;
+          limboWorld.resetVirgilFade(now);
+          soundFX.land();
+          if (limboWorld.depth === 1) {
+            openDialogueSequence(LIMBO_ARRIVAL_SCRIPT, now, 220, false);
+          }
+        }
+      } else if (dungeonLanding.impactShake > 0) {
+        const sinceLand = (now - dungeonLanding.landTime) / 1000;
+        dungeonLanding.impactShake = sinceLand < 0.22 ? 2.8 * (1 - sinceLand / 0.22) : 0;
+      }
+
       tickDialogue(now);
+      triggerLimboCombatCheck(now);
       checkLimboNpcProximity(now);
-      renderer.renderLimbo(limboWorld, dialogue, now);
+      renderer.renderLimbo(limboWorld, dungeonLanding, dialogue, now);
     }
 
     requestAnimationFrame(loop);

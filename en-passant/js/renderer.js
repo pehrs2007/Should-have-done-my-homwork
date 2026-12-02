@@ -1051,8 +1051,9 @@
         for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
           const wc = sum - wr;
           if (wc < baseC - radius || wc > baseC + radius) continue;
+          if (!limboWorld.isFloor(wr, wc)) continue;
           const type = limboWorld.getTile(wr, wc);
-          const zOff = type === 'limboWater' ? 2 : type === 'limboBank' ? 1 : 0;
+          const zOff = type === 'limboBank' ? 1 : 0;
           const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
           const lx = nx - pos.x;
           const ly = ny - pos.y;
@@ -1066,120 +1067,236 @@
       return null;
     }
 
-    renderLimbo(limboWorld, dialogue, now) {
+    renderLimbo(limboWorld, limboLanding, dialogue, now) {
       if (!this.loaded) return;
 
       const { curR, curC, hop } = limboWorld.update(now);
 
       const bctx = this.bctx;
-      bctx.fillStyle = '#090c14';
+      bctx.fillStyle = '#000000';
       bctx.fillRect(0, 0, this.bufW, this.bufH);
       bctx.imageSmoothingEnabled = false;
 
+      const landed = limboLanding.landed;
+      const totalHeight = landed ? hop : limboLanding.fallHeight;
+      const spinAngle = landed ? 0 : limboLanding.spinAngle;
+      const camDropShift = landed ? 0 : Math.max(0, totalHeight - 10);
+
       const baseR = Math.round(limboWorld.camR);
       const baseC = Math.round(limboWorld.camC);
-      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
+      const visionRadius = limboWorld.visionRadius || 5;
+      const drawRadius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
 
-      const objects = [];
-
-      // 1. Draw Limbo terrain (Murky River Acheron, Dark Ashy Bank, Pale Misty Grass, Noble Castle floor)
-      for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
-        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
-          const wc = sum - wr;
-          if (wc < baseC - radius || wc > baseC + radius) continue;
-
-          const type = limboWorld.getTile(wr, wc);
-          const wave =
-            type === 'limboWater'
-              ? Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85)
-              : 0;
-          const zOff = type === 'limboWater' ? 2 + wave : type === 'limboBank' ? 1 : 0;
-          const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
-
-          if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH) {
-            const isHover =
-              !dialogue.active &&
-              this.hoverWorldTile &&
-              this.hoverWorldTile.r === wr &&
-              this.hoverWorldTile.c === wc;
-            const npcHere = limboWorld.getNpcAt(wr, wc);
-
-            let tint = null;
-            if (isHover && npcHere) {
-              tint = 'rgba(250, 204, 21, 0.32)';
-            } else if (
-              isHover &&
-              limboWorld.isAdjacentOrthogonal(wr, wc) &&
-              limboWorld.isWalkable(wr, wc)
-            ) {
-              tint = 'rgba(255, 255, 255, 0.32)';
-            } else if (((wr + wc) & 1) !== 0) {
-              tint = 'rgba(0, 0, 0, 0.09)';
-            }
-
-            this._drawTintedTile(type, pos.x, pos.y, tint);
-          }
-
-          // Collect Noble Castle walls (generated from REFCUBE.png), pillars, and stones
-          if (limboWorld.hasWall(wr, wc)) {
-            if (pos.x >= -16 && pos.x <= this.bufW && pos.y >= -24 && pos.y <= this.bufH + 24) {
-              objects.push({ kind: 'wall', depth: wr + wc, x: pos.x, y: pos.y });
-            }
-          } else if (limboWorld.hasPillar(wr, wc)) {
-            if (pos.x >= -16 && pos.x <= this.bufW && pos.y >= -36 && pos.y <= this.bufH + 36) {
-              objects.push({ kind: 'pillar', depth: wr + wc, x: pos.x, y: pos.y });
-            }
-          } else if (limboWorld.hasStone(wr, wc)) {
-            if (pos.x >= -16 && pos.x <= this.bufW && pos.y >= -16 && pos.y <= this.bufH + 16) {
-              objects.push({ kind: 'stone', depth: wr + wc, x: pos.x, y: pos.y - 3 });
-            }
+      // Precompute roguelike chess combat highlights when any enemy is alerted
+      const activeEnemies = landed ? limboWorld.getActiveEnemies() : [];
+      const inCombat = activeEnemies.length > 0;
+      const moveMap = new Map();
+      const threatSet = new Set();
+      let selectedPos = null;
+      if (inCombat) {
+        const useVirgil =
+          limboWorld.selectedUnit === 'virgil' &&
+          limboWorld.virgil &&
+          limboWorld.virgil.alive;
+        selectedPos = useVirgil
+          ? { r: limboWorld.virgil.r, c: limboWorld.virgil.c }
+          : { r: limboWorld.pawn.r, c: limboWorld.pawn.c };
+        for (const m of limboWorld.getSelectedCombatMoves()) {
+          moveMap.set(`${m.r},${m.c}`, m);
+        }
+        for (const enemy of activeEnemies) {
+          for (const em of limboWorld.getEnemyMoves(enemy)) {
+            threatSet.add(`${em.r},${em.c}`);
           }
         }
       }
 
-      // 2. Collect Pawn, Virgil, and Limbo NPCs
+      const objects = [];
+
+      // 1. Draw explored & visible Limbo biome tiles + REFCUBE back walls + pillars
+      for (let sum = (baseR + baseC - drawRadius * 2); sum <= (baseR + baseC + drawRadius * 2); sum++) {
+        for (let wr = baseR - drawRadius; wr <= baseR + drawRadius; wr++) {
+          const wc = sum - wr;
+          if (wc < baseC - drawRadius || wc > baseC + drawRadius) continue;
+
+          const key = `${wr},${wc}`;
+          const dist = Math.hypot(wr - curR, wc - curC);
+          const inVision = dist <= visionRadius;
+          const isExplored = limboWorld.explored.has(key);
+
+          // Hide unexplored tiles outside active vision (classic roguelike fog of war)
+          if (!inVision && !isExplored) continue;
+
+          const type = limboWorld.getTile(wr, wc);
+          const isFloor = limboWorld.isFloor(wr, wc);
+
+          if (!isFloor && type !== 'limboWater') {
+            // Draw REFCUBE-generated textured wall on back edges of rooms/corridors
+            const backsFloor = limboWorld.isFloor(wr + 1, wc) || limboWorld.isFloor(wr, wc + 1);
+            if (backsFloor && this.images.wallBlock) {
+              const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, camDropShift);
+              if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH + 16) {
+                objects.push({
+                  kind: 'wall',
+                  depth: wr + wc - 0.1,
+                  x: pos.x,
+                  y: pos.y,
+                  dist,
+                  inVision,
+                });
+              }
+            }
+            continue;
+          }
+
+          const wave =
+            type === 'limboWater'
+              ? Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85)
+              : 0;
+          const zOff = (type === 'limboWater' ? 2 + wave : type === 'limboBank' ? 1 : 0) + camDropShift;
+          const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
+
+          if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
+            continue;
+          }
+
+          const isHover =
+            landed &&
+            inVision &&
+            !dialogue.active &&
+            this.hoverWorldTile &&
+            this.hoverWorldTile.r === wr &&
+            this.hoverWorldTile.c === wc;
+          const isSelectedTile =
+            inCombat && selectedPos && selectedPos.r === wr && selectedPos.c === wc;
+          const combatMove = inCombat ? moveMap.get(key) : null;
+          const isThreat = inCombat && inVision && threatSet.has(key);
+          const isStairs =
+            limboWorld.stairs && wr === limboWorld.stairs.r && wc === limboWorld.stairs.c;
+          const npcHere = inVision ? limboWorld.getNpcAt(wr, wc) : null;
+
+          let tint = null;
+          if (!inVision) {
+            // Explored fog-of-war memory
+            tint = isStairs ? 'rgba(180, 210, 255, 0.25)' : 'rgba(0, 0, 0, 0.78)';
+          } else if (isSelectedTile) {
+            tint = 'rgba(56, 189, 248, 0.55)';
+          } else if (isStairs) {
+            const glow = 0.42 + 0.18 * Math.sin(now * 0.005);
+            tint = `rgba(210, 235, 255, ${glow.toFixed(2)})`;
+          } else if (combatMove) {
+            if (combatMove.isCapture) {
+              tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
+            } else if (isThreat) {
+              tint = isHover ? 'rgba(251, 146, 60, 0.62)' : 'rgba(180, 83, 9, 0.42)';
+            } else {
+              tint = isHover ? 'rgba(125, 211, 252, 0.62)' : 'rgba(56, 189, 248, 0.34)';
+            }
+          } else if (isThreat) {
+            tint = 'rgba(220, 38, 38, 0.26)';
+          } else if (isHover && npcHere) {
+            tint = 'rgba(250, 204, 21, 0.34)';
+          } else if (
+            isHover &&
+            !inCombat &&
+            limboWorld.isAdjacentOrthogonal(wr, wc) &&
+            limboWorld.isWalkable(wr, wc)
+          ) {
+            tint = 'rgba(255, 255, 255, 0.32)';
+          } else if (dist > visionRadius - 0.65) {
+            tint = 'rgba(0, 0, 0, 0.72)';
+          } else if (dist > visionRadius - 1.5) {
+            tint = 'rgba(0, 0, 0, 0.48)';
+          } else if (dist > visionRadius - 2.4) {
+            tint = 'rgba(0, 0, 0, 0.24)';
+          } else if (((wr + wc) & 1) !== 0) {
+            tint = 'rgba(0, 0, 0, 0.10)';
+          }
+
+          this._drawTintedTile(type, pos.x, pos.y, tint);
+
+          if (limboWorld.hasPillar(wr, wc)) {
+            objects.push({ kind: 'pillar', depth: wr + wc, x: pos.x, y: pos.y, inVision });
+          }
+        }
+      }
+
+      // 2. Collect Pawn, Virgil, visible NPCs, and visible Black Guardians
       const pawnTile = limboWorld.getTile(Math.round(curR), Math.round(curC));
-      const pawnZ = pawnTile === 'limboBank' ? 1 : 0;
+      const pawnZ = (pawnTile === 'limboBank' ? 1 : 0) + camDropShift;
       const pawnPos = this.worldToNative(curR, curC, limboWorld.camR, limboWorld.camC, pawnZ);
       objects.push({ kind: 'pawn', depth: curR + curC });
 
       const virgilState = limboWorld.updateVirgil(now);
       let virgilScreen = null;
-      if (virgilState) {
-        const vTile = limboWorld.getTile(Math.round(virgilState.r), Math.round(virgilState.c));
-        const vZ = vTile === 'limboBank' ? 1 : 0;
-        virgilScreen = this.worldToNative(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC, vZ);
-        objects.push({ kind: 'virgil', depth: virgilState.r + virgilState.c });
+      if (virgilState && landed) {
+        const vDist = Math.hypot(virgilState.r - curR, virgilState.c - curC);
+        if (vDist <= visionRadius + 1) {
+          const vTile = limboWorld.getTile(Math.round(virgilState.r), Math.round(virgilState.c));
+          const vZ = (vTile === 'limboBank' ? 1 : 0) + camDropShift;
+          virgilScreen = this.worldToNative(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC, vZ);
+          objects.push({ kind: 'virgil', depth: virgilState.r + virgilState.c });
+        }
       }
 
-      for (const npc of limboWorld.npcs) {
-        const nTile = limboWorld.getTile(npc.r, npc.c);
-        const nZ = nTile === 'limboBank' ? 1 : 0;
-        const nPos = this.worldToNative(npc.r, npc.c, limboWorld.camR, limboWorld.camC, nZ);
-        if (nPos.x >= -24 && nPos.x <= this.bufW + 24 && nPos.y >= -24 && nPos.y <= this.bufH + 24) {
+      if (landed) {
+        for (const npc of limboWorld.npcs) {
+          if (Math.hypot(npc.r - curR, npc.c - curC) > visionRadius) continue;
+          const nTile = limboWorld.getTile(npc.r, npc.c);
+          const nZ = (nTile === 'limboBank' ? 1 : 0) + camDropShift;
+          const nPos = this.worldToNative(npc.r, npc.c, limboWorld.camR, limboWorld.camC, nZ);
           objects.push({ kind: 'npc', depth: npc.r + npc.c, npc, x: nPos.x, y: nPos.y });
+        }
+
+        for (const enemy of limboWorld.enemies) {
+          if (!enemy.alive) continue;
+          const eState = limboWorld.updateEnemy(enemy, now);
+          if (Math.hypot(eState.r - curR, eState.c - curC) > visionRadius) continue;
+          const eTile = limboWorld.getTile(Math.round(eState.r), Math.round(eState.c));
+          const eZ = (eTile === 'limboBank' ? 1 : 0) + camDropShift;
+          const ePos = this.worldToNative(eState.r, eState.c, limboWorld.camR, limboWorld.camC, eZ);
+          objects.push({
+            kind: 'enemy',
+            depth: eState.r + eState.c,
+            enemy,
+            x: ePos.x,
+            y: ePos.y,
+            lift: eState.lift,
+          });
         }
       }
 
       objects.sort((a, b) => a.depth - b.depth);
 
-      // 3. Draw depth-sorted objects (2-block-tall Noble Castle walls, pillars, stones, NPCs, Virgil, Pawn)
+      // 3. Draw depth-sorted objects
       const wallImg = this.images.wallBlock;
       const pillarImg = this.images.pillar;
-      const stoneImg = this.images.stone;
 
       for (const obj of objects) {
         if (obj.kind === 'wall' && wallImg) {
-          // Stacked 2-high textured wall block from REFCUBE.png
+          const wallAlpha = !obj.inVision
+            ? 0.22
+            : obj.dist > visionRadius - 0.65
+            ? 0.28
+            : obj.dist > visionRadius - 1.5
+            ? 0.52
+            : obj.dist > visionRadius - 2.4
+            ? 0.78
+            : 1.0;
+          bctx.save();
+          bctx.globalAlpha = wallAlpha;
           bctx.drawImage(wallImg, obj.x, obj.y - 4);
-          bctx.drawImage(wallImg, obj.x, obj.y - 11);
+          bctx.restore();
         } else if (obj.kind === 'pillar' && pillarImg) {
+          bctx.save();
+          bctx.globalAlpha = obj.inVision ? 1.0 : 0.25;
           bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, obj.x, obj.y - 22, 16, 32);
-        } else if (obj.kind === 'stone' && stoneImg) {
-          bctx.drawImage(stoneImg, obj.x, obj.y);
+          bctx.restore();
         } else if (obj.kind === 'pawn') {
-          this._drawPixelShadow(pawnPos.x, pawnPos.y, hop);
-          this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, hop, null, 0);
+          if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
+            this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
+          }
+          this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, totalHeight, null, spinAngle);
         } else if (obj.kind === 'virgil' && virgilScreen) {
           const vFade = virgilState.fade !== undefined ? virgilState.fade : 1;
           if (vFade > 0.01) {
@@ -1204,23 +1321,33 @@
           bctx.globalAlpha = 0.88;
           this._drawPieceSprite(obj.npc.piece, obj.x, obj.y, nHover, obj.npc.tint, 0);
           bctx.restore();
+        } else if (obj.kind === 'enemy') {
+          this._drawPixelShadow(obj.x, obj.y, obj.lift);
+          const capMove = inCombat ? moveMap.get(`${obj.enemy.r},${obj.enemy.c}`) : null;
+          const enemyTint = capMove && capMove.isCapture ? 'rgba(248, 113, 113, 0.34)' : null;
+          this._drawPieceSprite(
+            { type: obj.enemy.type, color: 'b' },
+            obj.x,
+            obj.y,
+            obj.lift,
+            enemyTint,
+            0
+          );
         }
       }
-
-      // 4. Limbo twilight mist (softens inside the Noble Castle's hemisphere of light)
-      const castleDist = Math.hypot(
-        curR - limboWorld.castleCenter.r,
-        curC - limboWorld.castleCenter.c
-      );
-      const mistAlpha = castleDist <= 5.5 ? 0.1 : 0.26;
-      bctx.fillStyle = `rgba(14, 20, 34, ${mistAlpha})`;
-      bctx.fillRect(0, 0, this.bufW, this.bufH);
 
       if (dialogue.active) {
         this._drawPixelDialogueBox(dialogue, now, false);
       }
 
-      this._blitToDisplay(0, 0, 0, 0);
+      let shakeX = 0;
+      let shakeY = 0;
+      if (limboLanding.impactShake > 0) {
+        shakeX = Math.round((Math.random() * 2 - 1) * limboLanding.impactShake);
+        shakeY = Math.round((Math.random() * 2 - 1) * limboLanding.impactShake);
+      }
+
+      this._blitToDisplay(shakeX, shakeY, 0, 0);
     }
 
     renderWorld(world, landingState, dialogue, flashAlpha, storm, now, blackAlpha = 0, extraShake = 0) {
