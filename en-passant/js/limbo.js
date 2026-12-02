@@ -1,13 +1,7 @@
-// Randomly Generated Roguelike Limbo (First Circle of Hell — Canto IV)
-// Powered by the domasx2/dungeon-generator room/corridor engine, with:
-// - Limbo biomes per room (Ashy Bank + River Acheron, Pale Misty Meadow, Noble Castle)
-// - Spread-out classical NPCs (Charon, Homer, Socrates, Plato) granting roguelike blessings
-// - Multiple roaming chess enemies (Black Rooks, Black Bishops, Black Knights)
-// - Controllable Pawn + Virgil the Bishop turn-based chess combat
-// - 5-tile active vision + explored roguelike fog-of-war memory + descending floors
+// Terraced 3D Roguelike Limbo Terrain (First Circle of Hell — Canto IV)
+// Built from elevated isometric cubes (REFCUBE.png) and 2-wide descending slopes (REFSLOPE.png).
+// Elevation rule: pieces can only move on the same level or DOWN via 2-wide slopes — never UP!
 (function (Skak) {
-  const { Dungeon } = Skak;
-
   function hash2D(ix, iy, seed) {
     let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
     n = (n ^ (n >>> 13)) >>> 0;
@@ -19,12 +13,11 @@
     constructor() {
       this.seed = 1304;
       this.depth = 1;
-      this.dungeon = null;
-      this.tileTypes = new Map(); // "r,c" -> 'limboGrass'|'limboBank'|'limboWater'|'dungeonFloor'
+      // Map of "r,c" -> { type: 'limboGrass'|'limboBank'|'limboWater'|'dungeonFloor', elev: 0..3, slope: null|'S'|'E' }
+      this.cells = new Map();
       this.pillars = new Set();
-      this.stones = new Set();
       this.explored = new Set();
-      this.visionRadius = 5;
+      this.visionRadius = 6;
 
       this.pawn = { r: 0, c: 0 };
       this.virgil = null;
@@ -38,179 +31,207 @@
       this.camC = 0;
     }
 
+    _setCell(r, c, type, elev, slope = null) {
+      this.cells.set(`${r},${c}`, { type, elev, slope });
+    }
+
+    getCell(r, c) {
+      return this.cells.get(`${r},${c}`) || null;
+    }
+
     generate(seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, depth = 1) {
       this.seed = seed || 1304;
       this.depth = depth;
-      this.tileTypes.clear();
+      this.cells.clear();
       this.pillars.clear();
-      this.stones.clear();
       this.explored.clear();
       this.npcs = [];
       this.enemies = [];
       this.selectedUnit = 'pawn';
-      if (depth === 1) this.visionRadius = 5;
+      if (depth === 1) this.visionRadius = 6;
 
-      const d = new Dungeon({
-        size: [76, 76],
-        rooms: {
-          initial: { min_size: [4, 4], max_size: [5, 5], max_exits: 2 },
-          any: { min_size: [3, 3], max_size: [6, 6], max_exits: 4 },
-        },
-        max_corridor_length: 6,
-        min_corridor_length: 2,
-        corridor_density: 0.55,
-        interconnects: 2,
-        max_interconnect_length: 9,
-        room_count: 15,
-        seed: this.seed,
-      });
-      d.generate();
-      this.dungeon = d;
+      // Deterministic seeded RNG helper
+      let rngState = this.seed >>> 0;
+      const rand = () => {
+        let t = (rngState += 0x6d2b79f5);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const randInt = (min, max) => Math.floor(rand() * (max - min + 1)) + min;
 
-      const [sx, sy] = d.start_pos;
-      this.pawn = { r: sy, c: sx };
-      this.anim = null;
-      this.camR = sy;
-      this.camC = sx;
+      // Build 4 descending terraced plateaus (elev 3 -> 2 -> 1 -> 0)
+      // Tier 3 (Arrival Overlook): r = 0..5, c = -4..4
+      // 2-wide 'S' slopes at r = 6 connecting Tier 3 -> Tier 2
+      // Tier 2 (Upper Misty Meadow): r = 7..14, c = -7..7
+      // 2-wide 'S' slopes at r = 15 connecting Tier 2 -> Tier 1
+      // Tier 1 (Noble Castle Terrace): r = 16..23, c = -7..7
+      // 2-wide 'S' slopes at r = 24 connecting Tier 1 -> Tier 0
+      // Tier 0 (Ashy Basin & Murky River Acheron): r = 25..31, c = -6..6
 
-      // Assign Limbo biomes to each generated room & corridor
-      const bigRooms = [];
-      for (let i = 0; i < d.children.length; i++) {
-        const piece = d.children[i];
-        const isInitial = piece === d.initial_room;
-        const isRoom = piece.size[0] >= 5 && piece.size[1] >= 5;
+      const tiers = [
+        { elev: 3, rMin: 0,  rMax: 5,  cMin: -4, cMax: 4,  biome: 'limboBank',    stonePatch: true },
+        { elev: 2, rMin: 7,  rMax: 14, cMin: -7, cMax: 7,  biome: 'limboGrass',   stonePatch: true },
+        { elev: 1, rMin: 16, rMax: 23, cMin: -7, cMax: 7,  biome: 'dungeonFloor', stonePatch: false },
+        { elev: 0, rMin: 25, rMax: 30, cMin: -6, cMax: 6,  biome: 'limboBank',    stonePatch: false },
+      ];
 
-        let biome = 'dungeonFloor';
-        if (isInitial) {
-          biome = 'limboBank';
-        } else if (isRoom) {
-          const rRoll = hash2D(piece.position[0], piece.position[1], this.seed + 31);
-          if (rRoll < 0.45) biome = 'limboGrass';
-          else if (rRoll < 0.72) biome = 'dungeonFloor';
-          else biome = 'limboBank';
-          bigRooms.push(piece);
-        } else {
-          biome = hash2D(piece.position[0], piece.position[1], this.seed + 59) < 0.5
-            ? 'dungeonFloor'
-            : 'limboBank';
-        }
+      // Carve organic terraced plateaus with slight randomized edges
+      for (const tier of tiers) {
+        for (let r = tier.rMin; r <= tier.rMax; r++) {
+          for (let c = tier.cMin; c <= tier.cMax; c++) {
+            // Gently trim outer corners for an organic cliff shape
+            const edgeC = Math.min(c - tier.cMin, tier.cMax - c);
+            const edgeR = Math.min(r - tier.rMin, tier.rMax - r);
+            if (edgeC === 0 && edgeR === 0 && hash2D(r, c, this.seed + 11) < 0.65) continue;
 
-        for (let ly = 0; ly < piece.size[1]; ly++) {
-          for (let lx = 0; lx < piece.size[0]; lx++) {
-            if (piece.walls.get([lx, ly]) === false) {
-              const gx = piece.position[0] + lx;
-              const gy = piece.position[1] + ly;
-              this.tileTypes.set(`${gy},${gx}`, biome);
+            let type = tier.biome;
+            if (tier.elev === 3 && Math.abs(c) <= 1 && r >= 2) {
+              type = 'dungeonFloor';
+            } else if (tier.elev === 2 && hash2D(r, c, this.seed + 23) < 0.18) {
+              type = 'limboBank';
+            } else if (tier.elev === 1 && Math.abs(c) >= 5) {
+              type = 'limboGrass';
             }
+            this._setCell(r, c, type, tier.elev, null);
           }
         }
       }
 
-      // Add a small border of Murky River Acheron water tiles adjacent to Ashy Bank edges
-      for (const [key, t] of Array.from(this.tileTypes.entries())) {
-        if (t !== 'limboBank') continue;
-        const [r, c] = key.split(',').map(Number);
-        for (const [dr, dc] of [[1, 0], [0, 1]]) {
-          const nr = r + dr;
-          const nc = c + dc;
-          if (!this.isFloor(nr, nc) && hash2D(nr, nc, this.seed + 83) < 0.55) {
-            this.tileTypes.set(`${nr},${nc}`, 'limboWater');
-          }
+      // Add an extra raised side-terrace on Tier 2 or Tier 1 connected by a 2-wide 'E' slope!
+      const sideR = randInt(9, 12);
+      for (let r = sideR; r <= sideR + 3; r++) {
+        for (let c = -11; c <= -9; c++) {
+          this._setCell(r, c, 'limboGrass', 3, null);
+        }
+      }
+      // Strictly 2-wide 'E' slope at c = -8 descending from elev 3 (c=-9) -> elev 2 (c=-7)
+      this._setCell(sideR + 1, -8, 'dungeonFloor', 2, 'E');
+      this._setCell(sideR + 2, -8, 'dungeonFloor', 2, 'E');
+      // Guarantee landing tiles at c = -7 exist
+      this._setCell(sideR + 1, -7, 'limboGrass', 2, null);
+      this._setCell(sideR + 2, -7, 'limboGrass', 2, null);
+
+      // Place strictly 2-wide 'S' descending slopes between every consecutive terrace!
+      const slopeBands = [
+        { row: 6,  baseElev: 2, minC: -3, maxC: 2, count: 2 },
+        { row: 15, baseElev: 1, minC: -5, maxC: 4, count: 2 },
+        { row: 24, baseElev: 0, minC: -4, maxC: 3, count: 2 },
+      ];
+
+      const slopeColsUsed = [];
+      for (const band of slopeBands) {
+        const chosen = [];
+        // Left-side 2-wide slope
+        const c1 = randInt(band.minC, Math.min(band.maxC - 3, -1));
+        chosen.push(c1);
+        // Right-side 2-wide slope (at least 3 tiles away so they never merge into 3-wide)
+        const c2 = randInt(Math.max(c1 + 3, 1), band.maxC);
+        chosen.push(c2);
+
+        for (const sc of chosen) {
+          // Exactly 2 tiles wide: (band.row, sc) and (band.row, sc + 1)
+          this._setCell(band.row, sc, 'dungeonFloor', band.baseElev, 'S');
+          this._setCell(band.row, sc + 1, 'dungeonFloor', band.baseElev, 'S');
+          // Guarantee flat top approach (row - 1) and bottom landing (row + 1)
+          if (!this.getCell(band.row - 1, sc)) this._setCell(band.row - 1, sc, 'dungeonFloor', band.baseElev + 1, null);
+          if (!this.getCell(band.row - 1, sc + 1)) this._setCell(band.row - 1, sc + 1, 'dungeonFloor', band.baseElev + 1, null);
+          if (!this.getCell(band.row + 1, sc)) this._setCell(band.row + 1, sc, 'dungeonFloor', band.baseElev, null);
+          if (!this.getCell(band.row + 1, sc + 1)) this._setCell(band.row + 1, sc + 1, 'dungeonFloor', band.baseElev, null);
+          slopeColsUsed.push({ row: band.row, c: sc });
         }
       }
 
-      // Place Virgil beside the player
-      const adj = [[sy, sx - 1], [sy - 1, sx], [sy, sx + 1], [sy + 1, sx]];
-      let vr = sy, vc = sx;
-      for (const [r, c] of adj) {
-        if (this.isFloor(r, c)) {
-          vr = r;
-          vc = c;
-          break;
+      // Add Murky River Acheron water basin bordering the bottom (elev 0)
+      for (let r = 31; r <= 34; r++) {
+        for (let c = -8; c <= 8; c++) {
+          this._setCell(r, c, 'limboWater', 0, null);
         }
       }
+      // Also frame left/right edges of Tier 0 with murky water inlets
+      for (let r = 26; r <= 30; r++) {
+        this._setCell(r, -7, 'limboWater', 0, null);
+        this._setCell(r, 7, 'limboWater', 0, null);
+      }
+
+      // Spawn Pawn & Virgil on Tier 3 (highest overlook)
+      this.pawn = { r: 2, c: 0 };
+      this.camR = 2;
+      this.camC = 0;
+      this.anim = null;
       this.virgil = {
-        r: vr,
-        c: vc,
+        r: 1,
+        c: 0,
         alive: true,
         following: true,
         anim: null,
         spawnTime: performance.now(),
       };
 
-      // Sort non-initial rooms by distance from start_pos
-      bigRooms.sort((a, b) => {
-        const [ax, ay] = a.global_pos(a.get_center_pos());
-        const [bx, by] = b.global_pos(b.get_center_pos());
-        return Math.hypot(ay - sy, ax - sx) - Math.hypot(by - sy, bx - sx);
-      });
+      // Descent portal on Tier 0 overlooking the Murky River Acheron
+      const stairsC = randInt(-3, 3);
+      this.stairs = { r: 29, c: stairsC };
+      this._setCell(29, stairsC, 'dungeonFloor', 0, null);
 
-      // Place Descent Stairs in the farthest room
-      const farthest = bigRooms[bigRooms.length - 1];
-      if (farthest) {
-        const [fx, fy] = farthest.global_pos(farthest.get_center_pos());
-        this.stairs = { r: fy, c: fx };
-        this.tileTypes.set(`${fy},${fx}`, 'dungeonFloor');
-      } else {
-        this.stairs = null;
-      }
+      const occupied = new Set(['2,0', '1,0', `29,${stairsC}`]);
 
-      // Helper to pick a free tile inside a room
-      const occupied = new Set([`${sy},${sx}`, `${vr},${vc}`]);
-      if (this.stairs) occupied.add(`${this.stairs.r},${this.stairs.c}`);
-
-      const pickFreeTileInRoom = room => {
-        const [cx, cy] = room.global_pos(room.get_center_pos());
-        const candidates = [
-          [cy, cx],
-          [cy - 1, cx], [cy + 1, cx], [cy, cx - 1], [cy, cx + 1],
-          [cy - 1, cx - 1], [cy + 1, cx + 1],
-        ];
-        for (const [r, c] of candidates) {
+      // Helper to pick a random flat walkable tile on a given tier
+      const pickTierTile = (tierIdx, avoidSlopes = true) => {
+        const tier = tiers[tierIdx];
+        for (let tries = 0; tries < 60; tries++) {
+          const r = randInt(tier.rMin + 1, tier.rMax - 1);
+          const c = randInt(tier.cMin + 1, tier.cMax - 1);
           const k = `${r},${c}`;
-          if (this.isFloor(r, c) && !occupied.has(k)) {
-            occupied.add(k);
-            return { r, c };
+          const cell = this.getCell(r, c);
+          if (!cell || cell.slope || cell.type === 'limboWater' || occupied.has(k)) continue;
+          if (avoidSlopes) {
+            const nearSlope =
+              this.getCell(r - 1, c)?.slope ||
+              this.getCell(r + 1, c)?.slope ||
+              this.getCell(r, c - 1)?.slope ||
+              this.getCell(r, c + 1)?.slope;
+            if (nearSlope) continue;
           }
+          occupied.add(k);
+          return { r, c };
         }
         return null;
       };
 
-      // Spread NPCs out across different rooms!
-      // 1. Charon near the starting Ashy Shore room
-      if (d.initial_room) {
-        const pos = pickFreeTileInRoom(d.initial_room);
-        if (pos) {
-          this.npcs.push({
-            id: 'charon',
-            name: 'CHARON',
-            piece: { type: 'b', color: 'b' },
-            tint: 'rgba(130, 145, 165, 0.28)',
-            r: pos.r,
-            c: pos.c,
-            spoke: false,
-            blessing: null,
-            lines: [
-              {
-                speaker: 'CHARON',
-                text: 'Woe to you, wicked souls! Yet thou, living pawn, hast crossed the Acheron into the shifting halls of Limbo.',
-              },
-              {
-                speaker: 'CHARON',
-                text: 'Seek the scattered poets in the dark chambers, beware the black guardians, and find the stairs descending deeper.',
-              },
-            ],
-          });
-        }
-      }
+      // Spread NPCs out across different elevation tiers!
+      const charonPos = pickTierTile(0) || { r: 3, c: -2 };
+      occupied.add(`${charonPos.r},${charonPos.c}`);
+      this.npcs.push({
+        id: 'charon',
+        name: 'CHARON',
+        piece: { type: 'b', color: 'b' },
+        tint: 'rgba(130, 145, 165, 0.28)',
+        r: charonPos.r,
+        c: charonPos.c,
+        spoke: false,
+        blessing: null,
+        lines: [
+          {
+            speaker: 'CHARON',
+            text: 'Woe to you, wicked souls! Yet thou, living pawn, standest upon the high ridge of Limbo.',
+          },
+          {
+            speaker: 'CHARON',
+            text: 'Remember the law of the descent: the slopes lead only downward. Once thou steppest below, there is no climbing back.',
+          },
+        ],
+      });
 
-      // 2. Homer, Socrates, and Plato spread across distinct rooms
-      const npcTemplates = [
-        {
+      const homerPos = pickTierTile(1);
+      if (homerPos) {
+        this.npcs.push({
           id: 'homer',
           name: 'HOMER',
           piece: { type: 'k', color: 'w' },
           tint: 'rgba(220, 232, 255, 0.36)',
+          r: homerPos.r,
+          c: homerPos.c,
+          spoke: false,
           blessing: 'restoreVirgil',
           lines: [
             {
@@ -219,106 +240,87 @@
             },
             {
               speaker: 'HOMER',
-              text: 'I am Homer. Take heart, lone pawn - my verse strengthens Virgil at thy side against the black towers of this circle.',
+              text: 'I am Homer. My verse strengthens Virgil at thy side as ye descend these pale terraces.',
             },
           ],
-        },
-        {
+        });
+      }
+
+      const socratesPos = pickTierTile(1);
+      if (socratesPos) {
+        this.npcs.push({
           id: 'socrates',
           name: 'SOCRATES',
           piece: { type: 'n', color: 'w' },
           tint: 'rgba(205, 225, 255, 0.36)',
+          r: socratesPos.r,
+          c: socratesPos.c,
+          spoke: false,
           blessing: 'vision',
           lines: [
             {
               speaker: 'SOCRATES',
-              text: 'Here there is no lamentation, only sighs that make the eternal air tremble. Without hope we live in longing.',
+              text: 'Here there is no lamentation, only sighs that make the eternal air tremble.',
             },
             {
               speaker: 'SOCRATES',
-              text: 'Take the clarity of reason, pilgrim - thy sight shall reach further into the gloom of Limbo.',
+              text: 'Take the clarity of reason, pilgrim - thy sight shall reach further across the dark cliffs of Limbo.',
             },
           ],
-        },
-        {
+        });
+      }
+
+      const platoPos = pickTierTile(2);
+      if (platoPos) {
+        this.npcs.push({
           id: 'plato',
           name: 'PLATO',
           piece: { type: 'r', color: 'w' },
           tint: 'rgba(205, 225, 255, 0.36)',
+          r: platoPos.r,
+          c: platoPos.c,
+          spoke: false,
           blessing: 'revealStairs',
           lines: [
             {
               speaker: 'PLATO',
-              text: 'These shifting chambers echo the Noble Castle of the First Circle. Look beyond the shadows on the wall.',
+              text: 'Below this stone terrace lies the murky Acheron and the way deeper into the abyss.',
             },
             {
               speaker: 'PLATO',
-              text: 'I have revealed the way to the glowing descent in the farthest hall. Go forth when thou art ready.',
+              text: 'I have revealed the glowing descent on the lowest shore. Step carefully past the black guardians.',
             },
           ],
-        },
-      ];
-
-      // Pick well-spaced rooms for NPCs and enemies
-      const usableRooms = bigRooms.slice(0, Math.max(0, bigRooms.length - 1));
-      const npcRoomIndices = new Set();
-      for (let i = 0; i < npcTemplates.length && usableRooms.length > 0; i++) {
-        const idx = Math.min(
-          usableRooms.length - 1,
-          Math.floor(((i + 0.5) * usableRooms.length) / npcTemplates.length)
-        );
-        npcRoomIndices.add(idx);
-        const pos = pickFreeTileInRoom(usableRooms[idx]);
-        if (pos) {
-          this.npcs.push({
-            ...npcTemplates[i],
-            r: pos.r,
-            c: pos.c,
-            spoke: false,
-          });
-        }
+        });
       }
 
-      // Spawn roguelike Black Chess Guardians (Rooks, Bishops, Knights) in remaining rooms + boss room
-      const enemyTypes = ['r', 'b', 'n', 'r', 'b'];
-      let enemyCount = 0;
-      const maxEnemies = Math.min(5, 3 + Math.floor(this.depth / 2));
-
-      for (let i = 0; i < bigRooms.length && enemyCount < maxEnemies; i++) {
-        if (npcRoomIndices.has(i) && bigRooms.length > 4) continue;
-        const pos = pickFreeTileInRoom(bigRooms[i]);
+      // Spawn Black Chess Guardians on Tiers 2, 1, and 0
+      const guardianSpecs = [
+        { tierIdx: 1, type: 'r' },
+        { tierIdx: 2, type: 'b' },
+        { tierIdx: 2, type: 'r' },
+        { tierIdx: 3, type: 'n' },
+      ];
+      for (let i = 0; i < guardianSpecs.length; i++) {
+        const spec = guardianSpecs[i];
+        const pos = pickTierTile(spec.tierIdx);
         if (!pos) continue;
-        const distFromStart = Math.hypot(pos.r - sy, pos.c - sx);
-        if (distFromStart < 5) continue;
-
-        const type = enemyTypes[(enemyCount + this.depth - 1) % enemyTypes.length];
         this.enemies.push({
-          id: `enemy_${enemyCount}`,
-          type,
+          id: `enemy_${i}`,
+          type: spec.type,
           r: pos.r,
           c: pos.c,
           alive: true,
           alerted: false,
           anim: null,
         });
-        enemyCount++;
       }
 
-      // Decorate room corners with occasional pillars and stones (never blocking paths)
-      for (const room of bigRooms) {
-        const x1 = room.position[0] + 1;
-        const y1 = room.position[1] + 1;
-        const x2 = room.position[0] + room.size[0] - 2;
-        const y2 = room.position[1] + room.size[1] - 2;
-        if (room.size[0] >= 6 && room.size[1] >= 6) {
-          const corners = [[y1, x1], [y1, x2]];
-          for (const [pr, pc] of corners) {
-            const k = `${pr},${pc}`;
-            if (this.isFloor(pr, pc) && !occupied.has(k) && hash2D(pr, pc, this.seed + 401) < 0.45) {
-              this.pillars.add(k);
-              occupied.add(k);
-            }
-          }
+      // Place a few atmospheric stone pillars on flat terrace corners
+      for (let tIdx = 1; tIdx <= 2; tIdx++) {
+        for (let k = 0; k < 3; k++) {
+          const pos = pickTierTile(tIdx);
+          if (pos) this.pillars.add(`${pos.r},${pos.c}`);
         }
       }
 
@@ -326,14 +328,20 @@
     }
 
     isFloor(r, c) {
-      if (!this.dungeon) return false;
-      return this.dungeon.walls.get([c, r]) === false;
+      const cell = this.getCell(r, c);
+      return Boolean(cell && cell.type !== 'limboWater');
     }
 
     getTile(r, c) {
-      const k = `${r},${c}`;
-      if (this.tileTypes.has(k)) return this.tileTypes.get(k);
-      return this.isFloor(r, c) ? 'dungeonFloor' : null;
+      const cell = this.getCell(r, c);
+      return cell ? cell.type : null;
+    }
+
+    // Visual elevation height for a tile (slopes sit halfway between elev and elev + 1)
+    getVisualElev(r, c) {
+      const cell = this.getCell(Math.round(r), Math.round(c));
+      if (!cell) return 0;
+      return cell.slope ? cell.elev + 0.5 : cell.elev;
     }
 
     hasPillar(r, c) {
@@ -348,12 +356,51 @@
       return this.enemies.find(e => e.alive && e.r === r && e.c === c) || null;
     }
 
-    isWalkable(r, c) {
-      if (!this.isFloor(r, c)) return false;
-      if (this.hasPillar(r, c)) return false;
-      if (this.getNpcAt(r, c)) return false;
-      if (this.getEnemyAt(r, c)) return false;
+    // Check if stepping from (fr, fc) to (tr, tc) obeys the downward-only elevation rule!
+    canTraverseElevation(fr, fc, tr, tc) {
+      const fromCell = this.getCell(fr, fc);
+      const toCell = this.getCell(tr, tc);
+      if (!fromCell || !toCell || toCell.type === 'limboWater') return false;
+
+      const dr = tr - fr;
+      const dc = tc - fc;
+
+      // 1. Stepping ONTO a slope: only allowed from its HIGH edge (descending!) or sideways onto same slope
+      if (toCell.slope === 'S') {
+        // High edge is (tr - 1, tc) at elev + 1; stepping south (dr === 1, dc === 0) descends onto it
+        if (dr === 1 && dc === 0 && !fromCell.slope && fromCell.elev === toCell.elev + 1) return true;
+        // Sideways along the 2-wide slope
+        if (dr === 0 && fromCell.slope === 'S' && fromCell.elev === toCell.elev) return true;
+        return false;
+      }
+      if (toCell.slope === 'E') {
+        if (dc === 1 && dr === 0 && !fromCell.slope && fromCell.elev === toCell.elev + 1) return true;
+        if (dc === 0 && fromCell.slope === 'E' && fromCell.elev === toCell.elev) return true;
+        return false;
+      }
+
+      // 2. Stepping OFF a slope onto a flat tile: ONLY allowed onto its LOW edge (descending, never back up!)
+      if (fromCell.slope === 'S') {
+        return dr === 1 && dc === 0 && toCell.elev === fromCell.elev;
+      }
+      if (fromCell.slope === 'E') {
+        return dc === 1 && dr === 0 && toCell.elev === fromCell.elev;
+      }
+
+      // 3. Flat to flat: must be the EXACT same elevation (cannot climb up OR jump off sheer cliffs)
+      return toCell.elev === fromCell.elev;
+    }
+
+    isWalkableFrom(fr, fc, tr, tc) {
+      if (!this.canTraverseElevation(fr, fc, tr, tc)) return false;
+      if (this.hasPillar(tr, tc)) return false;
+      if (this.getNpcAt(tr, tc)) return false;
+      if (this.getEnemyAt(tr, tc)) return false;
       return true;
+    }
+
+    isWalkable(r, c) {
+      return this.isWalkableFrom(this.pawn.r, this.pawn.c, r, c);
     }
 
     isAdjacentOrthogonal(r, c) {
@@ -382,14 +429,20 @@
       }
     }
 
-    // Active combat whenever any living enemy is alerted / within vision radius
     getActiveEnemies() {
       const active = [];
+      const pawnCell = this.getCell(this.pawn.r, this.pawn.c);
+      const pawnElev = pawnCell ? pawnCell.elev : 0;
       for (const e of this.enemies) {
         if (!e.alive) continue;
+        const eCell = this.getCell(e.r, e.c);
+        const eElev = eCell ? eCell.elev : 0;
         const dist = Math.hypot(e.r - this.pawn.r, e.c - this.pawn.c);
-        if (dist <= this.visionRadius) e.alerted = true;
-        if (e.alerted && dist <= this.visionRadius + 4) {
+        // Engage enemies on the same tier (or within immediate range)
+        if (dist <= this.visionRadius && Math.abs(eElev - pawnElev) <= 1) {
+          e.alerted = true;
+        }
+        if (e.alerted && dist <= this.visionRadius + 4 && eElev >= pawnElev) {
           active.push(e);
         }
       }
@@ -400,39 +453,48 @@
       return this.getActiveEnemies().length > 0;
     }
 
-    // Legal Pawn moves in combat: 1 tile orthogonally (empty), plus 1-tile diagonal captures onto enemies
     getPawnCombatMoves() {
       const moves = [];
       const pr = this.pawn.r;
       const pc = this.pawn.c;
+      const pCell = this.getCell(pr, pc);
 
       for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
         const nr = pr + dr;
         const nc = pc + dc;
-        if (!this.isWalkable(nr, nc)) continue;
+        if (!this.isWalkableFrom(pr, pc, nr, nc)) continue;
         if (this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c) continue;
         moves.push({ r: nr, c: nc, isCapture: false });
       }
 
+      // Diagonal captures onto enemies on the same or lower elevation (never upward!)
       for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
         const nr = pr + dr;
         const nc = pc + dc;
         const enemy = this.getEnemyAt(nr, nc);
         if (enemy) {
-          moves.push({ r: nr, c: nc, isCapture: true, target: enemy });
+          const eCell = this.getCell(nr, nc);
+          if (pCell && eCell && eCell.elev <= pCell.elev) {
+            moves.push({ r: nr, c: nc, isCapture: true, target: enemy });
+          }
         }
       }
       return moves;
     }
 
-    // Legal Virgil moves in combat: standard chess Bishop (slides diagonally)
     getVirgilCombatMoves() {
       if (!this.virgil || !this.virgil.alive) return [];
       const moves = [];
+      const vCell = this.getCell(this.virgil.r, this.virgil.c);
+      if (!vCell) return moves;
+
       for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
         let nr = this.virgil.r + dr;
         let nc = this.virgil.c + dc;
         while (this.isFloor(nr, nc) && !this.hasPillar(nr, nc) && !this.getNpcAt(nr, nc)) {
+          const cell = this.getCell(nr, nc);
+          // Bishop slides on same elevation only (cannot climb cliffs!)
+          if (!cell || cell.slope || cell.elev !== vCell.elev) break;
           if (nr === this.pawn.r && nc === this.pawn.c) break;
           const enemy = this.getEnemyAt(nr, nc);
           if (enemy) {
@@ -454,10 +516,11 @@
       return this.getPawnCombatMoves();
     }
 
-    // Chess legal moves for a black enemy ('r' rook, 'b' bishop, 'n' knight)
     getEnemyMoves(enemy) {
       if (!enemy || !enemy.alive) return [];
       const moves = [];
+      const eCell = this.getCell(enemy.r, enemy.c);
+      if (!eCell) return moves;
 
       if (enemy.type === 'n') {
         const jumps = [
@@ -467,8 +530,10 @@
         for (const [dr, dc] of jumps) {
           const nr = enemy.r + dr;
           const nc = enemy.c + dc;
-          if (!this.isFloor(nr, nc) || this.hasPillar(nr, nc) || this.getNpcAt(nr, nc)) continue;
-          if (this.getEnemyAt(nr, nc)) continue;
+          const cell = this.getCell(nr, nc);
+          // Knights can leap on same level or downward, never upward!
+          if (!cell || cell.type === 'limboWater' || cell.elev > eCell.elev) continue;
+          if (this.hasPillar(nr, nc) || this.getNpcAt(nr, nc) || this.getEnemyAt(nr, nc)) continue;
           const capturesPawn = nr === this.pawn.r && nc === this.pawn.c;
           const capturesVirgil =
             this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c;
@@ -483,15 +548,25 @@
           : [[-1, 0], [1, 0], [0, -1], [0, 1]];
 
       for (const [dr, dc] of dirs) {
-        let nr = enemy.r + dr;
-        let nc = enemy.c + dc;
+        let pr = enemy.r;
+        let pc = enemy.c;
+        let nr = pr + dr;
+        let nc = pc + dc;
         while (this.isFloor(nr, nc) && !this.hasPillar(nr, nc) && !this.getNpcAt(nr, nc)) {
+          if (enemy.type === 'r') {
+            if (!this.canTraverseElevation(pr, pc, nr, nc)) break;
+          } else {
+            const cell = this.getCell(nr, nc);
+            if (!cell || cell.slope || cell.elev !== eCell.elev) break;
+          }
           if (this.getEnemyAt(nr, nc)) break;
           const capturesPawn = nr === this.pawn.r && nc === this.pawn.c;
           const capturesVirgil =
             this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c;
           moves.push({ r: nr, c: nc, capturesPawn, capturesVirgil });
           if (capturesPawn || capturesVirgil) break;
+          pr = nr;
+          pc = nc;
           nr += dr;
           nc += dc;
         }
@@ -499,14 +574,13 @@
       return moves;
     }
 
-    // Free exploration step (when no enemy is in combat)
     tryStep(dr, dc) {
       if (Math.abs(dr) + Math.abs(dc) !== 1) return false;
       if (this.anim) return false;
 
       const nr = this.pawn.r + dr;
       const nc = this.pawn.c + dc;
-      if (!this.isWalkable(nr, nc)) return false;
+      if (!this.isWalkableFrom(this.pawn.r, this.pawn.c, nr, nc)) return false;
 
       const prevR = this.pawn.r;
       const prevC = this.pawn.c;
@@ -541,7 +615,6 @@
       return true;
     }
 
-    // Combat move for selected unit ('pawn' or 'virgil')
     tryCombatMove(tr, tc) {
       if (this.anim || (this.virgil && this.virgil.anim)) return null;
       const unit =
@@ -581,7 +654,6 @@
         legal.target.alerted = false;
         if (!this.isInCombat()) {
           this.selectedUnit = 'pawn';
-          // Restore Virgil if he scattered during the fight
           if (this.virgil && !this.virgil.alive) {
             this.virgil.alive = true;
             this.virgil.r = this.pawn.r;
@@ -594,7 +666,6 @@
       return { ...legal, unit };
     }
 
-    // All active alerted enemies take their chess turn
     performEnemyTurns() {
       const active = this.getActiveEnemies();
       let capturedPawn = false;
