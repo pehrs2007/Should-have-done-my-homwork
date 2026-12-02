@@ -1,9 +1,10 @@
-// Procedural River-Valley Roguelike Limbo (First Circle of Hell — Canto IV)
-// - Meandering Murky River Acheron running through the bottom of a procedural valley
-// - Organic elevated hillsides built from REFCUBE.png cubes and 2-wide REFSLOPE.png ramps
-// - Players & pieces can walk BOTH UP AND DOWN slopes (sheer cliffs still block)
-// - Spread-out classical NPCs (Charon, Homer, Socrates, Plato) along the valley
-// - Only Black Pawns ('p') and Black Knights/Horses ('n') spawn as enemies
+// Procedural Canyon-Trail Roguelike Limbo (First Circle of Hell — Canto IV)
+// - Winding earthy-ash dirt footpath bordered by pale misty grass verges & open clearings
+// - Towering sheer rocky canyon cliff walls (stacked REFCUBE.png cubes) framing the trail
+// - Wide, clearly visible flowing River Acheron at elev 0 with raised stone bridges & corner pillars
+// - Strictly 2-wide walkable REFSLOPE.png ramps (walkable BOTH up and down)
+// - Spread-out classical NPCs (Charon, Homer, Socrates, Plato) along the canyon
+// - ONLY Black Pawns ('p') and Black Knights ('n') spawn as enemies
 (function (Skak) {
   function hash2D(ix, iy, seed) {
     let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
@@ -30,11 +31,13 @@
     constructor() {
       this.seed = 1304;
       this.depth = 1;
-      // Map of "r,c" -> { type: 'limboGrass'|'limboBank'|'limboWater'|'dungeonFloor', elev: 0..4, slope: null|'S'|'E' }
+      // Map of "r,c" -> { type: 'limboGrass'|'limboBank'|'limboWater'|'dungeonFloor', elev: 0..4, slope: null|'S'|'E', isBridge?: boolean }
       this.cells = new Map();
       this.pillars = new Set();
+      this.stones = new Set();
+      this.trees = new Set();
       this.explored = new Set();
-      this.visionRadius = 6;
+      this.visionRadius = 8;
 
       this.pawn = { r: 0, c: 0 };
       this.virgil = null;
@@ -48,18 +51,18 @@
       this.camC = 0;
     }
 
-    _setCell(r, c, type, elev, slope = null) {
-      this.cells.set(`${r},${c}`, { type, elev, slope });
+    _setCell(r, c, type, elev, slope = null, isBridge = false) {
+      this.cells.set(`${r},${c}`, { type, elev, slope, isBridge });
     }
 
     getCell(r, c) {
       return this.cells.get(`${r},${c}`) || null;
     }
 
-    _riverCenterC(r) {
-      const s = (this.seed % 1000) * 0.01;
+    _trailCenterC(r) {
+      const s = (this.seed % 1000) * 0.013;
       return Math.round(
-        Math.sin(r * 0.14 + s) * 3.5 + Math.cos(r * 0.06 + s * 1.7) * 2.2
+        Math.sin(r * 0.14 + s) * 3.2 + Math.cos(r * 0.07 + s * 1.9) * 1.8
       );
     }
 
@@ -68,11 +71,13 @@
       this.depth = depth;
       this.cells.clear();
       this.pillars.clear();
+      this.stones.clear();
+      this.trees.clear();
       this.explored.clear();
       this.npcs = [];
       this.enemies = [];
       this.selectedUnit = 'pawn';
-      if (depth === 1) this.visionRadius = 6;
+      if (depth === 1) this.visionRadius = 8;
 
       let rngState = this.seed >>> 0;
       const rand = () => {
@@ -83,121 +88,166 @@
       };
       const randInt = (min, max) => Math.floor(rand() * (max - min + 1)) + min;
 
-      // Valley spans r = -4..42 (following the meandering River Acheron) and c around riverCenterC(r) ± 12
-      const rMin = -4;
-      const rMax = 42;
-      const halfWidth = 12;
+      // Canyon layout along r = -3..50
+      const rMin = -3;
+      const rMax = 50;
+      const halfSpan = 11;
 
-      // 1. Generate organic valley heightmap around the meandering River Acheron
+      // Key landmarks along the winding canyon trail:
+      // - Spawn clearing: r = 0..6 (elev = 2), visible river running alongside on the front-right!
+      // - River Gorge & Stone Bridge 1: r = 7..11 (river at elev 0, raised stone bridge at elev 2)
+      // - Mid-Upper Clearing: r = 12..19 (elev = 2)
+      // - 2-wide Walkable Slope descending from elev 2 -> elev 1 at r = 20
+      // - Lower Canyon Clearing: r = 21..31 (elev = 1), with a visible river bend along the front-right
+      // - River Gorge & Stone Bridge 2: r = 32..36 (river at elev 0, raised stone bridge at elev 1)
+      // - Final Sanctuary Clearing & Descent Portal: r = 37..47 (elev = 1)
+      const bridge1R0 = 7;
+      const bridge1R1 = 11;
+      const slopeR = 20;
+      const bridge2R0 = 32;
+      const bridge2R1 = 36;
+
+      // Precompute trail center per row, keeping bridge & slope approaches straight for clean geometry
+      const trailC = new Map();
       for (let r = rMin; r <= rMax; r++) {
-        const rc = this._riverCenterC(r);
-        for (let c = rc - halfWidth; c <= rc + halfWidth; c++) {
-          const dRiver = Math.abs(c - rc);
+        trailC.set(r, this._trailCenterC(r));
+      }
+      const b1C = trailC.get(bridge1R0);
+      for (let r = bridge1R0 - 1; r <= bridge1R1 + 1; r++) trailC.set(r, b1C);
+      const slC = trailC.get(slopeR);
+      for (let r = slopeR - 1; r <= slopeR + 1; r++) trailC.set(r, slC);
+      const b2C = trailC.get(bridge2R0);
+      for (let r = bridge2R0 - 1; r <= bridge2R1 + 1; r++) trailC.set(r, b2C);
+
+      const getTrailC = r => trailC.has(r) ? trailC.get(r) : this._trailCenterC(r);
+      const getBaseElev = r => (r < slopeR ? 2 : 1);
+
+      // 1. Carve the canyon: towering back rock cliffs, winding dirt footpath, grassy verges,
+      //    visible side river channels, and lower front canyon rim
+      for (let r = rMin; r <= rMax; r++) {
+        const tc = getTrailC(r);
+        const baseE = getBaseElev(r);
+
+        // Open up wider grassy clearings at key encounter & NPC zones
+        const isClearing =
+          (r >= 0 && r <= 5) ||
+          (r >= 13 && r <= 18) ||
+          (r >= 23 && r <= 29) ||
+          (r >= 38 && r <= 46);
+        const leftVerge = isClearing ? 3 : 2;
+        const rightVerge = isClearing ? 3 : 2;
+
+        // Visible river runs along the front-right edge near spawn & approaching both bridges!
+        const hasSideRiverRight =
+          (r >= -1 && r <= 13) ||
+          (r >= 27 && r <= 39);
+
+        for (let c = tc - halfSpan; c <= tc + halfSpan; c++) {
+          const dc = c - tc;
           const n =
-            smoothNoise(r * 0.16, c * 0.16, this.seed + 19) * 0.7 +
-            smoothNoise(r * 0.34, c * 0.34, this.seed + 73) * 0.3;
+            smoothNoise(r * 0.22, c * 0.22, this.seed + 31) * 0.65 +
+            smoothNoise(r * 0.45, c * 0.45, this.seed + 97) * 0.35;
 
-          if (dRiver <= 1) {
-            // Murky River Acheron at the bottom of the valley
-            this._setCell(r, c, 'limboWater', 0, null);
+          // End caps of canyon (back wall behind spawn & far wall past stairs)
+          if (r < 0 || r > 47) {
+            const cliffE = Math.min(4, baseE + 1 + (n > 0.42 ? 1 : 0));
+            this._setCell(r, c, 'dungeonFloor', cliffE, null, false);
             continue;
           }
 
-          if (dRiver <= 3) {
-            // Flat dark Ashy Bank along both sides of the river (elev 0)
-            this._setCell(r, c, 'limboBank', 0, null);
+          // Back-left side (c < tc - leftVerge): Towering sheer rocky canyon cliff walls (elev 3..4)
+          if (dc < -leftVerge) {
+            const wallDist = -dc - leftVerge;
+            let cliffE = baseE + 1;
+            if (wallDist >= 2 || n > 0.45) cliffE = Math.min(4, baseE + 2);
+            if (wallDist >= 4 && n > 0.35) cliffE = 4;
+            // Craggy stone cliff face, with occasional mossy cliff-top cap on outer ridge
+            const cliffType = wallDist >= 3 && n > 0.68 ? 'limboGrass' : 'dungeonFloor';
+            this._setCell(r, c, cliffType, cliffE, null, false);
             continue;
           }
 
-          // Rising valley walls & hills on both sides of the river (elev 1..3)
-          const rawH = (dRiver - 2.6) * 0.32 + (n - 0.42) * 1.65;
-          const elev = Math.max(0, Math.min(3, Math.floor(rawH)));
-
-          let type = 'limboGrass';
-          if (elev === 0) type = 'limboBank';
-          else if (elev >= 3 || (elev === 2 && n > 0.62)) type = 'dungeonFloor';
-          else type = 'limboGrass';
-
-          this._setCell(r, c, type, elev, null);
-        }
-      }
-
-      // 2. Build a stone crossing bridge over the river near the middle of the valley (2 tiles wide)
-      const bridgeR = randInt(16, 22);
-      const bridgeC = this._riverCenterC(bridgeR);
-      for (let br = bridgeR; br <= bridgeR + 1; br++) {
-        for (let bc = bridgeC - 2; bc <= bridgeC + 2; bc++) {
-          this._setCell(br, bc, 'dungeonFloor', 0, null);
-        }
-      }
-
-      // 3. Place strictly 2-wide walkable slopes (REFSLOPE.png) wherever adjacent tiles step by 1 elevation
-      //    Scan for clean 2-wide 'E' ramps (descending left->right toward river on west bank)
-      //    and 2-wide 'S' ramps (descending north->south along the valley hills)
-      const usedSlope = new Set();
-      for (let r = rMin + 2; r <= rMax - 2; r++) {
-        const rc = this._riverCenterC(r);
-        for (let c = rc - halfWidth + 1; c <= rc + halfWidth - 2; c++) {
-          if (usedSlope.has(`${r},${c}`) || usedSlope.has(`${r + 1},${c}`) || usedSlope.has(`${r},${c + 1}`)) {
-            continue;
-          }
-
-          // Check 2-wide 'E' slope: (r, c) & (r+1, c) bridging high (c-1) at e+1 to low (c+1) at e
-          const aL = this.getCell(r, c - 1);
-          const bL = this.getCell(r + 1, c - 1);
-          const aM = this.getCell(r, c);
-          const bM = this.getCell(r + 1, c);
-          const aR = this.getCell(r, c + 1);
-          const bR = this.getCell(r + 1, c + 1);
-          if (
-            aL && bL && aM && bM && aR && bR &&
-            !aL.slope && !bL.slope && !aM.slope && !bM.slope && !aR.slope && !bR.slope &&
-            aR.type !== 'limboWater' && bR.type !== 'limboWater' &&
-            aL.type !== 'limboWater' && bL.type !== 'limboWater' &&
-            aL.elev === bL.elev &&
-            aR.elev === bR.elev &&
-            aL.elev === aR.elev + 1 &&
-            hash2D(r, c, this.seed + 311) < 0.35
-          ) {
-            const baseE = aR.elev;
-            this._setCell(r, c, aM.type === 'limboWater' ? 'limboBank' : aM.type, baseE, 'E');
-            this._setCell(r + 1, c, bM.type === 'limboWater' ? 'limboBank' : bM.type, baseE, 'E');
-            for (let dr = -1; dr <= 2; dr++) {
-              for (let dc = -1; dc <= 1; dc++) usedSlope.add(`${r + dr},${c + dc}`);
+          // Front-right side (c > tc + rightVerge): Visible River Acheron OR stepped canyon rim
+          if (dc > rightVerge) {
+            const outDist = dc - rightVerge;
+            if (hasSideRiverRight) {
+              if (outDist <= 5) {
+                // Wide, clearly visible flowing River Acheron at elev 0
+                this._setCell(r, c, 'limboWater', 0, null, false);
+              } else {
+                // Far riverbank rocky cliff across the water
+                const farE = outDist >= 7 ? 3 : 2;
+                this._setCell(r, c, n > 0.62 ? 'limboGrass' : 'dungeonFloor', farE, null, false);
+              }
+            } else {
+              // Stepped front rocky canyon rim (kept slightly lower right next to trail so view stays open)
+              const rimE = outDist <= 1 ? baseE + 1 : Math.min(3, baseE + 1 + (n > 0.5 ? 1 : 0));
+              this._setCell(r, c, outDist === 1 && n > 0.65 ? 'limboGrass' : 'dungeonFloor', rimE, null, false);
             }
             continue;
           }
 
-          // Check 2-wide 'S' slope: (r, c) & (r, c+1) bridging high (r-1) at e+1 to low (r+1) at e
-          const aU = this.getCell(r - 1, c);
-          const bU = this.getCell(r - 1, c + 1);
-          const aD = this.getCell(r + 1, c);
-          const bD = this.getCell(r + 1, c + 1);
-          if (
-            aU && bU && aM && aR && aD && bD &&
-            !aU.slope && !bU.slope && !aM.slope && !aR.slope && !aD.slope && !bD.slope &&
-            aD.type !== 'limboWater' && bD.type !== 'limboWater' &&
-            aU.type !== 'limboWater' && bU.type !== 'limboWater' &&
-            aU.elev === bU.elev &&
-            aD.elev === bD.elev &&
-            aU.elev === aD.elev + 1 &&
-            hash2D(r, c, this.seed + 521) < 0.35
-          ) {
-            const baseE = aD.elev;
-            this._setCell(r, c, aM.type === 'limboWater' ? 'limboBank' : aM.type, baseE, 'S');
-            this._setCell(r, c + 1, aR.type === 'limboWater' ? 'limboBank' : aR.type, baseE, 'S');
-            for (let dr = -1; dr <= 1; dr++) {
-              for (let dc = -1; dc <= 2; dc++) usedSlope.add(`${r + dr},${c + dc}`);
-            }
-          }
+          // Walkable canyon floor: distinct winding dirt footpath (limboBank) down the center,
+          // bordered by pale misty grass verges (limboGrass)
+          const isDirtPath = dc === 0 || dc === 1 || (dc === -1 && n > 0.72);
+          this._setCell(r, c, isDirtPath ? 'limboBank' : 'limboGrass', baseE, null, false);
         }
       }
 
-      // 4. Spawn Pawn & Virgil on the west Ashy Bank near the head of the river valley (r = 2)
+      // 2. Carve the two dramatic cross-canyon River Acheron gorges & build raised Stone Bridges
+      const carveRiverBridge = (r0, r1, centerC, bridgeElev) => {
+        for (let r = r0; r <= r1; r++) {
+          for (let c = centerC - halfSpan; c <= centerC + halfSpan; c++) {
+            // River cuts clean across the canyon (with waterfall cliff edges far back)
+            if (c < centerC - 7) {
+              this._setCell(r, c, 'dungeonFloor', 4, null, false);
+            } else if (c === centerC || c === centerC + 1) {
+              // 2-wide raised stone bridge spanning directly over the flowing river!
+              this._setCell(r, c, 'dungeonFloor', bridgeElev, null, true);
+            } else {
+              // Wide, unmistakable flowing river chasm at elev 0
+              this._setCell(r, c, 'limboWater', 0, null, false);
+            }
+          }
+        }
+        // Stone bridge approach aprons (dirt & stone threshold) + 4 iconic corner pillars!
+        for (const approachR of [r0 - 1, r1 + 1]) {
+          this._setCell(approachR, centerC, 'limboBank', bridgeElev, null, false);
+          this._setCell(approachR, centerC + 1, 'limboBank', bridgeElev, null, false);
+          // Corner stone pillars flanking both ends of the bridge
+          for (const pc of [centerC - 1, centerC + 2]) {
+            const pCell = this.getCell(approachR, pc);
+            if (!pCell || pCell.type === 'limboWater') {
+              this._setCell(approachR, pc, 'dungeonFloor', bridgeElev, null, false);
+            }
+            this.pillars.add(`${approachR},${pc}`);
+          }
+        }
+      };
+
+      carveRiverBridge(bridge1R0, bridge1R1, b1C, 2);
+      carveRiverBridge(bridge2R0, bridge2R1, b2C, 1);
+
+      // 3. Build the strictly 2-wide walkable slope (REFSLOPE.png) at r = slopeR descending elev 2 -> elev 1
+      //    Keep flanking tiles as rocky ledges so the 2-wide dirt ramp is clearly framed and cleanly walkable
+      for (let c = slC - 3; c <= slC + 3; c++) {
+        if (c === slC || c === slC + 1) {
+          this._setCell(slopeR, c, 'limboBank', 1, 'S', false);
+          // Guarantee flat dirt landing at top (slopeR - 1, elev 2) and bottom (slopeR + 1, elev 1)
+          this._setCell(slopeR - 1, c, 'limboBank', 2, null, false);
+          this._setCell(slopeR + 1, c, 'limboBank', 1, null, false);
+        } else {
+          // Flanking cliff boulders beside the ramp
+          const flankE = c < slC ? 3 : 2;
+          this._setCell(slopeR, c, 'dungeonFloor', flankE, null, false);
+        }
+      }
+
+      // 4. Spawn Pawn & Virgil in the upper grassy/dirt clearing overlooking the river & Bridge 1
       const startR = 2;
-      const startC = this._riverCenterC(startR) - 3;
-      this._setCell(startR, startC, 'limboBank', 0, null);
-      this._setCell(startR - 1, startC, 'limboBank', 0, null);
+      const startC = getTrailC(startR);
+      this._setCell(startR, startC, 'limboBank', 2, null, false);
+      this._setCell(startR - 1, startC, 'limboBank', 2, null, false);
       this.pawn = { r: startR, c: startC };
       this.camR = startR;
       this.camC = startC;
@@ -211,57 +261,72 @@
         spawnTime: performance.now(),
       };
 
-      // Descent Portal at the far downstream end of the river valley (r = 38)
-      const stairsR = 38;
-      const stairsC = this._riverCenterC(stairsR) - 2;
-      this._setCell(stairsR, stairsC, 'dungeonFloor', 0, null);
+      // Descent Portal in the final sanctuary clearing past Bridge 2
+      const stairsR = 45;
+      const stairsC = getTrailC(stairsR);
+      this._setCell(stairsR, stairsC, 'dungeonFloor', 1, null, false);
       this.stairs = { r: stairsR, c: stairsC };
 
-      const occupied = new Set([`${startR},${startC}`, `${startR - 1},${startC}`, `${stairsR},${stairsC}`]);
+      const occupied = new Set([
+        `${startR},${startC}`,
+        `${startR - 1},${startC}`,
+        `${stairsR},${stairsC}`,
+      ]);
+      for (const pk of this.pillars) occupied.add(pk);
 
-      const pickValleyTile = (minR, maxR, preferBank = false) => {
-        for (let tries = 0; tries < 90; tries++) {
+      // Helper to pick a clean walkable clearing tile (never on bridges, slopes, water, or cliffs)
+      const pickClearingTile = (minR, maxR, preferEdge = false) => {
+        for (let tries = 0; tries < 100; tries++) {
           const r = randInt(minR, maxR);
-          const rc = this._riverCenterC(r);
-          const offset = preferBank
+          const tc = getTrailC(r);
+          const baseE = getBaseElev(r);
+          const dc = preferEdge
             ? (rand() < 0.5 ? -2 : 2)
-            : randInt(-halfWidth + 2, halfWidth - 2);
-          const c = rc + offset;
+            : randInt(-2, 2);
+          const c = tc + dc;
           const k = `${r},${c}`;
           const cell = this.getCell(r, c);
-          if (!cell || cell.slope || cell.type === 'limboWater' || occupied.has(k)) continue;
+          if (
+            !cell ||
+            cell.slope ||
+            cell.isBridge ||
+            cell.type === 'limboWater' ||
+            cell.elev !== baseE ||
+            occupied.has(k)
+          ) {
+            continue;
+          }
           occupied.add(k);
           return { r, c };
         }
         return null;
       };
 
-      // 5. Spread classical NPCs out along the river valley & hills
-      const charonPos = pickValleyTile(3, 7, true);
-      if (charonPos) {
-        this.npcs.push({
-          id: 'charon',
-          name: 'CHARON',
-          piece: { type: 'b', color: 'b' },
-          tint: 'rgba(130, 145, 165, 0.28)',
-          r: charonPos.r,
-          c: charonPos.c,
-          spoke: false,
-          blessing: null,
-          lines: [
-            {
-              speaker: 'CHARON',
-              text: 'Woe to you, wicked souls! Follow the dark waters of Acheron down this valley, living pawn.',
-            },
-            {
-              speaker: 'CHARON',
-              text: 'Only lost pawns and phantom steeds roam these banks. Seek the ancient poets scattered along the hills.',
-            },
-          ],
-        });
-      }
+      // 5. Spread classical NPCs out in scenic clearings along the canyon trail
+      const charonPos = pickClearingTile(4, 5, true) || { r: 5, c: getTrailC(5) + 2 };
+      occupied.add(`${charonPos.r},${charonPos.c}`);
+      this.npcs.push({
+        id: 'charon',
+        name: 'CHARON',
+        piece: { type: 'b', color: 'b' },
+        tint: 'rgba(130, 145, 165, 0.28)',
+        r: charonPos.r,
+        c: charonPos.c,
+        spoke: false,
+        blessing: null,
+        lines: [
+          {
+            speaker: 'CHARON',
+            text: 'Woe to you, wicked souls! Cross the stone bridge over Acheron, living pawn, if you dare.',
+          },
+          {
+            speaker: 'CHARON',
+            text: 'Only lost pawns and phantom knights patrol these canyon ledges. Seek the poets ahead.',
+          },
+        ],
+      });
 
-      const homerPos = pickValleyTile(10, 17, false);
+      const homerPos = pickClearingTile(14, 17, true);
       if (homerPos) {
         this.npcs.push({
           id: 'homer',
@@ -279,13 +344,13 @@
             },
             {
               speaker: 'HOMER',
-              text: 'I am Homer. My verse strengthens Virgil at thy side along the misty banks of Limbo.',
+              text: 'I am Homer. My verse strengthens Virgil at thy side along the misty cliffs of Limbo.',
             },
           ],
         });
       }
 
-      const socratesPos = pickValleyTile(18, 26, false);
+      const socratesPos = pickClearingTile(25, 29, true);
       if (socratesPos) {
         this.npcs.push({
           id: 'socrates',
@@ -299,17 +364,17 @@
           lines: [
             {
               speaker: 'SOCRATES',
-              text: 'Here there is no lamentation, only sighs that make the eternal air tremble.',
+              text: 'Here there is no lamentation, only sighs that make the eternal canyon air tremble.',
             },
             {
               speaker: 'SOCRATES',
-              text: 'Take the clarity of reason, pilgrim - thy sight shall reach further across the valley.',
+              text: 'Take the clarity of reason, pilgrim - thy sight shall reach further across the gorge.',
             },
           ],
         });
       }
 
-      const platoPos = pickValleyTile(27, 34, false);
+      const platoPos = pickClearingTile(39, 42, true);
       if (platoPos) {
         this.npcs.push({
           id: 'plato',
@@ -323,32 +388,32 @@
           lines: [
             {
               speaker: 'PLATO',
-              text: 'The river carries all things downward toward the deeper circles.',
+              text: 'Beyond the second stone bridge lies the threshold to the deeper circles.',
             },
             {
               speaker: 'PLATO',
-              text: 'I have revealed the glowing descent downstream. Beware the black pawns and knights guarding the shore.',
+              text: 'I have revealed the glowing descent ahead. Beware the black pawns and knights guarding the path.',
             },
           ],
         });
       }
 
-      // 6. Spawn ONLY Black Pawns ('p') and Black Knights/Horses ('n') across the valley!
-      const bands = [
-        [7, 13, 'p'],
-        [12, 19, 'n'],
-        [18, 25, 'p'],
-        [24, 31, 'n'],
-        [30, 36, 'p'],
-        [32, 37, 'n'],
+      // 6. Spawn ONLY Black Pawns ('p') and Black Knights ('n') in the canyon clearings!
+      const enemyBands = [
+        [13, 16, 'p'],
+        [16, 18, 'n'],
+        [23, 26, 'p'],
+        [27, 30, 'n'],
+        [38, 41, 'p'],
+        [41, 43, 'n'],
       ];
-      for (let i = 0; i < bands.length; i++) {
-        const [bMin, bMax, type] = bands[i];
-        const pos = pickValleyTile(bMin, bMax, false);
+      for (let i = 0; i < enemyBands.length; i++) {
+        const [bMin, bMax, type] = enemyBands[i];
+        const pos = pickClearingTile(bMin, bMax, false);
         if (!pos) continue;
         this.enemies.push({
           id: `enemy_${i}`,
-          type, // strictly 'p' (pawn) or 'n' (horse/knight)
+          type, // strictly 'p' (pawn) or 'n' (knight)
           r: pos.r,
           c: pos.c,
           alive: true,
@@ -357,10 +422,37 @@
         });
       }
 
-      // Scatter ancient pillars along the valley ridges
-      for (let i = 0; i < 8; i++) {
-        const pos = pickValleyTile(5, 36, false);
-        if (pos) this.pillars.add(`${pos.r},${pos.c}`);
+      // 7. Scatter atmospheric stones, dark pines, and ancient pillars along the grassy edges & cliff tops
+      //    (strictly off the dirt trail so navigation is never blocked)
+      for (let r = 1; r <= 46; r++) {
+        if (
+          (r >= bridge1R0 - 1 && r <= bridge1R1 + 1) ||
+          (r >= slopeR - 1 && r <= slopeR + 1) ||
+          (r >= bridge2R0 - 1 && r <= bridge2R1 + 1)
+        ) {
+          continue;
+        }
+        const tc = getTrailC(r);
+        for (const dc of [-3, -2, 2, 3]) {
+          const c = tc + dc;
+          const k = `${r},${c}`;
+          if (occupied.has(k)) continue;
+          const cell = this.getCell(r, c);
+          if (!cell || cell.type !== 'limboGrass' || cell.slope || cell.isBridge) continue;
+          const h = hash2D(r, c, this.seed + 709);
+          if (h < 0.08 && Math.abs(dc) >= 2) {
+            this.stones.add(k);
+            occupied.add(k);
+          } else if (h >= 0.08 && h < 0.14 && dc <= -2) {
+            // Trees strictly on the back-left grassy cliff edge so they frame the canyon without blocking view
+            this.trees.add(k);
+            occupied.add(k);
+          } else if (h >= 0.94 && dc === -2) {
+            // Occasional weathered statue/pillar along the back canyon wall
+            this.pillars.add(k);
+            occupied.add(k);
+          }
+        }
       }
 
       this.markExplored();
@@ -391,6 +483,18 @@
       return this.pillars.has(`${r},${c}`);
     }
 
+    hasStone(r, c) {
+      return this.stones.has(`${r},${c}`);
+    }
+
+    hasTree(r, c) {
+      return this.trees.has(`${r},${c}`);
+    }
+
+    hasObstacle(r, c) {
+      return this.hasPillar(r, c) || this.hasStone(r, c) || this.hasTree(r, c);
+    }
+
     getNpcAt(r, c) {
       return this.npcs.find(n => n.r === r && n.c === c) || null;
     }
@@ -408,39 +512,36 @@
       const dr = tr - fr;
       const dc = tc - fc;
 
-      // Stepping ONTO a slope (either from its high side going down OR its low side going up, or sideways)
       if (toCell.slope === 'S') {
-        if (dr === 1 && dc === 0 && !fromCell.slope && fromCell.elev === toCell.elev + 1) return true; // down
-        if (dr === -1 && dc === 0 && !fromCell.slope && fromCell.elev === toCell.elev) return true;    // up
-        if (dr === 0 && fromCell.slope === 'S' && fromCell.elev === toCell.elev) return true;          // sideways
+        if (dr === 1 && dc === 0 && !fromCell.slope && fromCell.elev === toCell.elev + 1) return true;
+        if (dr === -1 && dc === 0 && !fromCell.slope && fromCell.elev === toCell.elev) return true;
+        if (dr === 0 && fromCell.slope === 'S' && fromCell.elev === toCell.elev) return true;
         return false;
       }
       if (toCell.slope === 'E') {
-        if (dc === 1 && dr === 0 && !fromCell.slope && fromCell.elev === toCell.elev + 1) return true; // down
-        if (dc === -1 && dr === 0 && !fromCell.slope && fromCell.elev === toCell.elev) return true;    // up
-        if (dc === 0 && fromCell.slope === 'E' && fromCell.elev === toCell.elev) return true;          // sideways
+        if (dc === 1 && dr === 0 && !fromCell.slope && fromCell.elev === toCell.elev + 1) return true;
+        if (dc === -1 && dr === 0 && !fromCell.slope && fromCell.elev === toCell.elev) return true;
+        if (dc === 0 && fromCell.slope === 'E' && fromCell.elev === toCell.elev) return true;
         return false;
       }
 
-      // Stepping OFF a slope onto a flat tile (either down onto low side OR up onto high side)
       if (fromCell.slope === 'S') {
-        if (dr === 1 && dc === 0 && toCell.elev === fromCell.elev) return true;      // finish going down
-        if (dr === -1 && dc === 0 && toCell.elev === fromCell.elev + 1) return true; // finish going up
+        if (dr === 1 && dc === 0 && toCell.elev === fromCell.elev) return true;
+        if (dr === -1 && dc === 0 && toCell.elev === fromCell.elev + 1) return true;
         return false;
       }
       if (fromCell.slope === 'E') {
-        if (dc === 1 && dr === 0 && toCell.elev === fromCell.elev) return true;      // finish going down
-        if (dc === -1 && dr === 0 && toCell.elev === fromCell.elev + 1) return true; // finish going up
+        if (dc === 1 && dr === 0 && toCell.elev === fromCell.elev) return true;
+        if (dc === -1 && dr === 0 && toCell.elev === fromCell.elev + 1) return true;
         return false;
       }
 
-      // Flat to flat: same elevation
       return toCell.elev === fromCell.elev;
     }
 
     isWalkableFrom(fr, fc, tr, tc) {
       if (!this.canTraverseElevation(fr, fc, tr, tc)) return false;
-      if (this.hasPillar(tr, tc)) return false;
+      if (this.hasObstacle(tr, tc)) return false;
       if (this.getNpcAt(tr, tc)) return false;
       if (this.getEnemyAt(tr, tc)) return false;
       return true;
@@ -481,7 +582,7 @@
       for (const e of this.enemies) {
         if (!e.alive) continue;
         const dist = Math.hypot(e.r - this.pawn.r, e.c - this.pawn.c);
-        if (dist <= this.visionRadius) e.alerted = true;
+        if (dist <= this.visionRadius - 1) e.alerted = true;
         if (e.alerted && dist <= this.visionRadius + 4) {
           active.push(e);
         }
@@ -530,7 +631,7 @@
       for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
         let nr = this.virgil.r + dr;
         let nc = this.virgil.c + dc;
-        while (this.isFloor(nr, nc) && !this.hasPillar(nr, nc) && !this.getNpcAt(nr, nc)) {
+        while (this.isFloor(nr, nc) && !this.hasObstacle(nr, nc) && !this.getNpcAt(nr, nc)) {
           const cell = this.getCell(nr, nc);
           if (!cell || Math.abs(cell.elev - vCell.elev) > 1) break;
           if (nr === this.pawn.r && nc === this.pawn.c) break;
@@ -554,7 +655,7 @@
       return this.getPawnCombatMoves();
     }
 
-    // Legal chess moves for Limbo's Black Pawns ('p') and Black Knights/Horses ('n')
+    // Legal chess moves for Limbo's Black Pawns ('p') and Black Knights ('n')
     getEnemyMoves(enemy) {
       if (!enemy || !enemy.alive) return [];
       const moves = [];
@@ -571,7 +672,7 @@
           const nc = enemy.c + dc;
           const cell = this.getCell(nr, nc);
           if (!cell || cell.type === 'limboWater' || Math.abs(cell.elev - eCell.elev) > 1) continue;
-          if (this.hasPillar(nr, nc) || this.getNpcAt(nr, nc) || this.getEnemyAt(nr, nc)) continue;
+          if (this.hasObstacle(nr, nc) || this.getNpcAt(nr, nc) || this.getEnemyAt(nr, nc)) continue;
           const capturesPawn = nr === this.pawn.r && nc === this.pawn.c;
           const capturesVirgil =
             this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c;
@@ -585,7 +686,7 @@
         const nr = enemy.r + dr;
         const nc = enemy.c + dc;
         if (!this.canTraverseElevation(enemy.r, enemy.c, nr, nc)) continue;
-        if (this.hasPillar(nr, nc) || this.getNpcAt(nr, nc) || this.getEnemyAt(nr, nc)) continue;
+        if (this.hasObstacle(nr, nc) || this.getNpcAt(nr, nc) || this.getEnemyAt(nr, nc)) continue;
         if (nr === this.pawn.r && nc === this.pawn.c) continue;
         if (this.virgil && this.virgil.alive && nr === this.virgil.r && nc === this.virgil.c) continue;
         moves.push({ r: nr, c: nc, capturesPawn: false, capturesVirgil: false });

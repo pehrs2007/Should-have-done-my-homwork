@@ -150,10 +150,11 @@
         return c;
       };
 
-      // Tinted Limbo terrain variants from existing textures
-      this.images.limboWater = makeTintedTexture(this.images.water, 22, 42, 40, 0.62, 0.72);
-      this.images.limboBank = makeTintedTexture(this.images.sand, 44, 42, 50, 0.64, 0.78);
-      this.images.limboGrass = makeTintedTexture(this.images.grass, 74, 102, 98, 0.52, 0.68);
+      // Tinted Limbo terrain variants from existing textures (clear canyon contrast: river, dirt path, mossy grass)
+      this.images.limboWater = makeTintedTexture(this.images.water, 46, 112, 154, 0.45, 0.22);
+      this.images.limboBank = makeTintedTexture(this.images.sand, 108, 86, 68, 0.46, 0.34);
+      this.images.limboGrass = makeTintedTexture(this.images.grass, 64, 114, 86, 0.36, 0.30);
+      this.images.limboTree = makeTintedTexture(this.images.tree, 52, 86, 72, 0.40, 0.36);
 
       // Helper: bake a 16x16 textured 3D block from a 32x32 reference mask (REFCUBE or REFSLOPE)
       const bakeFromRef = (refImg, texImg, mirrorX = false) => {
@@ -1274,6 +1275,8 @@
       // All cubes/slopes at height e draw BEFORE actors standing on height e (zero clipping!),
       // while taller cliffs (e + 1) draw AFTER lower actors (true 3D occlusion!).
       const pillarImg = this.images.pillar;
+      const stoneImg = this.images.stone;
+      const limboTreeImg = this.images.limboTree || this.images.tree;
 
       for (let layer = 0; layer <= maxElev; layer++) {
         // Sub-pass A: terrain cubes / water / slopes at elevation `layer`
@@ -1288,35 +1291,50 @@
             limboWorld.camC,
             camElevPx + camDropShift
           );
-          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 32 || basePos.y > this.bufH + 32) {
+          if (basePos.x < -TILE_W || basePos.x > this.bufW || basePos.y < -TILE_H - 36 || basePos.y > this.bufH + 36) {
             continue;
           }
 
-          if (cell.type === 'limboWater') {
-            if (layer !== 0) continue;
-            const wave = Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85);
-            const waterTint = !inVision
-              ? 'rgba(0, 0, 0, 0.78)'
-              : dist > visionRadius - 0.8
-              ? 'rgba(0, 0, 0, 0.68)'
-              : dist > visionRadius - 1.8
-              ? 'rgba(0, 0, 0, 0.38)'
-              : null;
-            this._drawTintedTile('limboWater', basePos.x, basePos.y + 2 + wave, waterTint, false);
-            continue;
+          if (cell.type === 'limboWater' || (cell.isBridge && layer === 0)) {
+            if (layer === 0) {
+              const wave = Math.round(Math.sin(now * 0.0028 + wr * 0.65 + wc * 0.55) * 0.85);
+              const waterTint = !inVision
+                ? 'rgba(0, 0, 0, 0.74)'
+                : dist > visionRadius - 0.9
+                ? 'rgba(0, 0, 0, 0.58)'
+                : dist > visionRadius - 2.2
+                ? 'rgba(0, 0, 0, 0.28)'
+                : null;
+              const wy = basePos.y + 2 + wave;
+              this._drawTintedTile('limboWater', basePos.x, wy, waterTint, false);
+
+              // Crisp 1px pixel-art flowing river shimmer ripples
+              if (inVision && !cell.isBridge) {
+                const flowPhase = ((now * 0.004 + wr * 0.8 + wc * 0.45) % 1 + 1) % 1;
+                if (flowPhase < 0.45) {
+                  const sx = basePos.x + 5 + Math.floor(flowPhase * 6);
+                  const sy = wy + 7 + ((wr + wc) & 1);
+                  bctx.fillStyle = dist > visionRadius - 2.2 ? 'rgba(147, 197, 253, 0.28)' : 'rgba(186, 230, 253, 0.55)';
+                  bctx.fillRect(sx, sy, 3, 1);
+                }
+              }
+            }
+            if (cell.type === 'limboWater' || layer < cell.elev) continue;
           }
 
           const blockY = basePos.y - layer * ELEV_STEP - 4;
 
           if (layer < cell.elev) {
-            // Foundation cube underneath a higher terrace
+            // Leave open arch space underneath raised stone bridges so the flowing river is visible below!
+            if (cell.isBridge) continue;
+            // Foundation cube underneath a higher terrace / rocky canyon cliff
             const fogTint = !inVision
-              ? 'rgba(0, 0, 0, 0.78)'
-              : dist > visionRadius - 0.8
-              ? 'rgba(0, 0, 0, 0.68)'
-              : dist > visionRadius - 1.8
-              ? 'rgba(0, 0, 0, 0.40)'
-              : 'rgba(0, 0, 0, 0.18)';
+              ? 'rgba(0, 0, 0, 0.74)'
+              : dist > visionRadius - 0.9
+              ? 'rgba(0, 0, 0, 0.58)'
+              : dist > visionRadius - 2.2
+              ? 'rgba(0, 0, 0, 0.30)'
+              : 'rgba(0, 0, 0, 0.14)';
             this._drawTintedTile('cube_dungeonFloor', basePos.x, blockY, fogTint, true);
             continue;
           }
@@ -1339,7 +1357,7 @@
 
           let tint = null;
           if (!inVision) {
-            tint = isStairs ? 'rgba(180, 210, 255, 0.25)' : 'rgba(0, 0, 0, 0.78)';
+            tint = isStairs ? 'rgba(180, 210, 255, 0.25)' : 'rgba(0, 0, 0, 0.74)';
           } else if (isSelectedTile) {
             tint = 'rgba(56, 189, 248, 0.52)';
           } else if (isStairs) {
@@ -1364,12 +1382,12 @@
             limboWorld.isWalkable(wr, wc)
           ) {
             tint = 'rgba(255, 255, 255, 0.30)';
-          } else if (dist > visionRadius - 0.8) {
-            tint = 'rgba(0, 0, 0, 0.68)';
-          } else if (dist > visionRadius - 1.8) {
-            tint = 'rgba(0, 0, 0, 0.40)';
+          } else if (dist > visionRadius - 0.9) {
+            tint = 'rgba(0, 0, 0, 0.58)';
+          } else if (dist > visionRadius - 2.2) {
+            tint = 'rgba(0, 0, 0, 0.30)';
           } else if (((wr + wc) & 1) !== 0) {
-            tint = 'rgba(0, 0, 0, 0.08)';
+            tint = 'rgba(0, 0, 0, 0.07)';
           }
 
           if (cell.slope) {
@@ -1394,10 +1412,26 @@
               y: blockY - 24,
               inVision,
             });
+          } else if (limboWorld.hasStone && limboWorld.hasStone(wr, wc) && stoneImg) {
+            addActor(layer, {
+              kind: 'stone',
+              depth: ct.depth,
+              x: basePos.x,
+              y: blockY - 6,
+              inVision,
+            });
+          } else if (limboWorld.hasTree && limboWorld.hasTree(wr, wc) && limboTreeImg) {
+            addActor(layer, {
+              kind: 'tree',
+              depth: ct.depth,
+              x: basePos.x - 8,
+              y: blockY - 23,
+              inVision,
+            });
           }
         }
 
-        // Sub-pass B: all actors & pillars standing on elevation `layer`, sorted back-to-front
+        // Sub-pass B: all actors, pillars, stones & trees standing on elevation `layer`, sorted back-to-front
         const layerActors = actorsByElev.get(layer);
         if (!layerActors) continue;
         layerActors.sort((a, b) => a.depth - b.depth);
@@ -1405,8 +1439,18 @@
         for (const item of layerActors) {
           if (item.kind === 'pillar' && pillarImg) {
             bctx.save();
-            bctx.globalAlpha = item.inVision ? 1.0 : 0.25;
+            bctx.globalAlpha = item.inVision ? 1.0 : 0.28;
             bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, item.x, item.y, 16, 32);
+            bctx.restore();
+          } else if (item.kind === 'stone' && stoneImg) {
+            bctx.save();
+            bctx.globalAlpha = item.inVision ? 0.96 : 0.28;
+            bctx.drawImage(stoneImg, item.x, item.y);
+            bctx.restore();
+          } else if (item.kind === 'tree' && limboTreeImg) {
+            bctx.save();
+            bctx.globalAlpha = item.inVision ? 0.94 : 0.28;
+            bctx.drawImage(limboTreeImg, item.x, item.y);
             bctx.restore();
           } else if (item.kind === 'pawn') {
             if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
