@@ -265,6 +265,41 @@
       }
     }
 
+    setCameraDirection(dir) {
+      this.rotation = ((dir % 4) + 4) % 4;
+      return this.rotation;
+    }
+
+    rotateCamera(delta = 1) {
+      return this.setCameraDirection(this.rotation + delta);
+    }
+
+    // Rotate relative world vector (dr, dc) into camera-space (vr, vc)
+    _rotWorldDelta(dr, dc) {
+      switch (this.rotation) {
+        case 1: return { vr: dc, vc: -dr };
+        case 2: return { vr: -dr, vc: -dc };
+        case 3: return { vr: -dc, vc: dr };
+        default: return { vr: dr, vc: dc };
+      }
+    }
+
+    // Rotate screen-relative step (sdr, sdc) back to world grid (dr, dc)
+    screenDirToWorld(sdr, sdc) {
+      switch (this.rotation) {
+        case 1: return { dr: -sdc, dc: sdr };
+        case 2: return { dr: -sdr, dc: -sdc };
+        case 3: return { dr: sdc, dc: -sdr };
+        default: return { dr: sdr, dc: sdc };
+      }
+    }
+
+    // Painter's-order depth for any world coordinate under current camera rotation
+    worldDepth(wr, wc, camR = 0, camC = 0) {
+      const { vr, vc } = this._rotWorldDelta(wr - camR, wc - camC);
+      return vr + vc;
+    }
+
     // Center the 8x8 chessboard in the current full-viewport native buffer
     visualToNative(vr, vc) {
       const originX = Math.floor((this.bufW - TILE_W) / 2);
@@ -276,13 +311,12 @@
     }
 
     worldToNative(wr, wc, camR, camC, zOff = 0) {
-      const dr = wr - camR;
-      const dc = wc - camC;
+      const { vr, vc } = this._rotWorldDelta(wr - camR, wc - camC);
       const centerX = Math.floor(this.bufW / 2) - Math.floor(TILE_W / 2);
       const centerY = Math.floor(this.bufH / 2) - Math.floor(TILE_H / 2);
       return {
-        x: Math.round(centerX + (dc - dr) * STEP_X),
-        y: Math.round(centerY + (dc + dr) * STEP_Y + zOff),
+        x: Math.round(centerX + (vc - vr) * STEP_X),
+        y: Math.round(centerY + (vc + vr) * STEP_Y + zOff),
       };
     }
 
@@ -346,23 +380,25 @@
       const baseC = Math.round(world.camC);
       const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
 
-      for (let sum = (baseR + baseC + radius * 2); sum >= (baseR + baseC - radius * 2); sum--) {
-        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
-          const wc = sum - wr;
-          if (wc < baseC - radius || wc > baseC + radius) continue;
+      let best = null;
+      let bestDepth = -Infinity;
+      for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+        for (let wc = baseC - radius; wc <= baseC + radius; wc++) {
           const type = world.getTile(wr, wc);
           const zOff = type === 'water' ? 2 : type === 'sand' ? 1 : 0;
           const pos = this.worldToNative(wr, wc, world.camR, world.camC, zOff);
           const lx = nx - pos.x;
           const ly = ny - pos.y;
-          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H) {
-            if (TILE_HITMASK[ly][lx] === 1) {
-              return { r: wr, c: wc };
+          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H && TILE_HITMASK[ly][lx] === 1) {
+            const d = this.worldDepth(wr, wc, world.camR, world.camC);
+            if (d >= bestDepth) {
+              bestDepth = d;
+              best = { r: wr, c: wc };
             }
           }
         }
       }
-      return null;
+      return best;
     }
 
     startMoveAnimation(piece, from, to, duration = 160) {
@@ -875,119 +911,105 @@
         }
       }
 
-      // 1. Draw only dungeon floor tiles within 5 tiles of the player (cached discrete shadow bands)
-      //    and gather REFCUBE-generated back walls rimming the rooms/corridors
-      const dungeonActors = [{ kind: 'pawn', depth: curR + curC }];
+      // 1. Draw only dungeon floor tiles within 5 tiles of the player (walls removed)
+      const dungeonActors = [{ kind: 'pawn', depth: this.worldDepth(curR, curC, dungeonWorld.camR, dungeonWorld.camC) }];
 
-      for (let sum = (baseR + baseC - visionRadius * 2); sum <= (baseR + baseC + visionRadius * 2); sum++) {
-        for (let wr = baseR - visionRadius; wr <= baseR + visionRadius; wr++) {
-          const wc = sum - wr;
-          if (wc < baseC - visionRadius || wc > baseC + visionRadius) continue;
-
+      const floorTiles = [];
+      for (let wr = baseR - visionRadius; wr <= baseR + visionRadius; wr++) {
+        for (let wc = baseC - visionRadius; wc <= baseC + visionRadius; wc++) {
+          if (!dungeonWorld.isFloor(wr, wc)) continue;
           const dist = Math.hypot(wr - curR, wc - curC);
           if (dist > visionRadius) continue;
-
-          const pos = this.worldToNative(wr, wc, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
-          if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
-            continue;
-          }
-
-          if (!dungeonWorld.isFloor(wr, wc)) {
-            // Draw generated textured wall on back edges of rooms/corridors (never occluding from front)
-            const backsFloor = dungeonWorld.isFloor(wr + 1, wc) || dungeonWorld.isFloor(wr, wc + 1);
-            if (backsFloor && this.images.wallBlock) {
-              dungeonActors.push({
-                kind: 'wall',
-                depth: wr + wc - 0.1,
-                x: pos.x,
-                y: pos.y,
-                dist,
-              });
-            }
-            continue;
-          }
-
-          const key = `${wr},${wc}`;
-          const isHover =
-            landed &&
-            !dialogue.active &&
-            this.hoverWorldTile &&
-            this.hoverWorldTile.r === wr &&
-            this.hoverWorldTile.c === wc;
-          const isSelectedTile =
-            inCombat && selectedPos && selectedPos.r === wr && selectedPos.c === wc;
-          const combatMove = inCombat ? moveMap.get(key) : null;
-          const isThreat = inCombat && rookThreatSet.has(key);
-          const isLimboPortal =
-            dungeonWorld.rook &&
-            !dungeonWorld.rook.alive &&
-            wr === dungeonWorld.rook.homeR &&
-            wc === dungeonWorld.rook.homeC;
-
-          let tint = null;
-          if (isSelectedTile) {
-            tint = 'rgba(56, 189, 248, 0.55)';
-          } else if (isLimboPortal) {
-            const glow = 0.42 + 0.18 * Math.sin(now * 0.005);
-            tint = `rgba(210, 235, 255, ${glow.toFixed(2)})`;
-          } else if (combatMove) {
-            if (combatMove.isCapture) {
-              tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
-            } else if (isThreat) {
-              tint = isHover ? 'rgba(251, 146, 60, 0.62)' : 'rgba(180, 83, 9, 0.42)';
-            } else {
-              tint = isHover ? 'rgba(125, 211, 252, 0.62)' : 'rgba(56, 189, 248, 0.34)';
-            }
-          } else if (isThreat) {
-            tint = 'rgba(220, 38, 38, 0.26)';
-          } else if (
-            isHover &&
-            !inCombat &&
-            dungeonWorld.isAdjacentOrthogonal(wr, wc) &&
-            dungeonWorld.isWalkable(wr, wc)
-          ) {
-            tint = 'rgba(255, 255, 255, 0.35)';
-          } else if (dist > 4.35) {
-            tint = 'rgba(0, 0, 0, 0.82)';
-          } else if (dist > 3.55) {
-            tint = 'rgba(0, 0, 0, 0.62)';
-          } else if (dist > 2.65) {
-            tint = 'rgba(0, 0, 0, 0.36)';
-          } else if (((wr + wc) & 1) !== 0) {
-            tint = 'rgba(0, 0, 0, 0.12)';
-          }
-
-          this._drawTintedTile('dungeonFloor', pos.x, pos.y, tint);
+          floorTiles.push({
+            wr,
+            wc,
+            dist,
+            depth: this.worldDepth(wr, wc, dungeonWorld.camR, dungeonWorld.camC),
+          });
         }
       }
+      floorTiles.sort((a, b) => a.depth - b.depth);
 
-      // 2. Draw depth-sorted walls, pixel shadows, white pawn, Virgil, and Black Rook
+      for (const ft of floorTiles) {
+        const { wr, wc, dist } = ft;
+        const pos = this.worldToNative(wr, wc, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
+        if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
+          continue;
+        }
+
+        const key = `${wr},${wc}`;
+        const isHover =
+          landed &&
+          !dialogue.active &&
+          this.hoverWorldTile &&
+          this.hoverWorldTile.r === wr &&
+          this.hoverWorldTile.c === wc;
+        const isSelectedTile =
+          inCombat && selectedPos && selectedPos.r === wr && selectedPos.c === wc;
+        const combatMove = inCombat ? moveMap.get(key) : null;
+        const isThreat = inCombat && rookThreatSet.has(key);
+        const isLimboPortal =
+          dungeonWorld.rook &&
+          !dungeonWorld.rook.alive &&
+          wr === dungeonWorld.rook.homeR &&
+          wc === dungeonWorld.rook.homeC;
+
+        let tint = null;
+        if (isSelectedTile) {
+          tint = 'rgba(56, 189, 248, 0.55)';
+        } else if (isLimboPortal) {
+          const glow = 0.42 + 0.18 * Math.sin(now * 0.005);
+          tint = `rgba(210, 235, 255, ${glow.toFixed(2)})`;
+        } else if (combatMove) {
+          if (combatMove.isCapture) {
+            tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
+          } else if (isThreat) {
+            tint = isHover ? 'rgba(251, 146, 60, 0.62)' : 'rgba(180, 83, 9, 0.42)';
+          } else {
+            tint = isHover ? 'rgba(125, 211, 252, 0.62)' : 'rgba(56, 189, 248, 0.34)';
+          }
+        } else if (isThreat) {
+          tint = 'rgba(220, 38, 38, 0.26)';
+        } else if (
+          isHover &&
+          !inCombat &&
+          dungeonWorld.isAdjacentOrthogonal(wr, wc) &&
+          dungeonWorld.isWalkable(wr, wc)
+        ) {
+          tint = 'rgba(255, 255, 255, 0.35)';
+        } else if (dist > 4.35) {
+          tint = 'rgba(0, 0, 0, 0.82)';
+        } else if (dist > 3.55) {
+          tint = 'rgba(0, 0, 0, 0.62)';
+        } else if (dist > 2.65) {
+          tint = 'rgba(0, 0, 0, 0.36)';
+        } else if (((wr + wc) & 1) !== 0) {
+          tint = 'rgba(0, 0, 0, 0.12)';
+        }
+
+        this._drawTintedTile('dungeonFloor', pos.x, pos.y, tint);
+      }
+
+      // 2. Draw depth-sorted pixel shadows, white pawn, Virgil, and Black Rook
       const pawnPos = this.worldToNative(curR, curC, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
       const virgilPos = dungeonWorld.updateVirgil(now);
       const rookPos = dungeonWorld.updateRook(now);
       if (virgilPos && landed) {
         const vDist = Math.hypot(virgilPos.r - curR, virgilPos.c - curC);
         if (vDist <= visionRadius) {
-          dungeonActors.push({ kind: 'virgil', depth: virgilPos.r + virgilPos.c });
+          dungeonActors.push({ kind: 'virgil', depth: this.worldDepth(virgilPos.r, virgilPos.c, dungeonWorld.camR, dungeonWorld.camC) });
         }
       }
       if (rookPos && landed) {
         const rDist = Math.hypot(rookPos.r - curR, rookPos.c - curC);
         if (rDist <= visionRadius) {
-          dungeonActors.push({ kind: 'rook', depth: rookPos.r + rookPos.c });
+          dungeonActors.push({ kind: 'rook', depth: this.worldDepth(rookPos.r, rookPos.c, dungeonWorld.camR, dungeonWorld.camC) });
         }
       }
       dungeonActors.sort((a, b) => a.depth - b.depth);
 
       for (const actor of dungeonActors) {
-        if (actor.kind === 'wall') {
-          const wallAlpha =
-            actor.dist > 4.35 ? 0.22 : actor.dist > 3.55 ? 0.44 : actor.dist > 2.65 ? 0.72 : 1.0;
-          bctx.save();
-          bctx.globalAlpha = wallAlpha;
-          bctx.drawImage(this.images.wallBlock, actor.x, actor.y - 4);
-          bctx.restore();
-        } else if (actor.kind === 'pawn') {
+        if (actor.kind === 'pawn') {
           if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
             this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
           }
@@ -1047,24 +1069,26 @@
       const baseC = Math.round(limboWorld.camC);
       const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
 
-      for (let sum = (baseR + baseC + radius * 2); sum >= (baseR + baseC - radius * 2); sum--) {
-        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
-          const wc = sum - wr;
-          if (wc < baseC - radius || wc > baseC + radius) continue;
+      let best = null;
+      let bestDepth = -Infinity;
+      for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+        for (let wc = baseC - radius; wc <= baseC + radius; wc++) {
           if (!limboWorld.isFloor(wr, wc)) continue;
           const type = limboWorld.getTile(wr, wc);
           const zOff = type === 'limboBank' ? 1 : 0;
           const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
           const lx = nx - pos.x;
           const ly = ny - pos.y;
-          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H) {
-            if (TILE_HITMASK[ly][lx] === 1) {
-              return { r: wr, c: wc };
+          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H && TILE_HITMASK[ly][lx] === 1) {
+            const d = this.worldDepth(wr, wc, limboWorld.camR, limboWorld.camC);
+            if (d >= bestDepth) {
+              bestDepth = d;
+              best = { r: wr, c: wc };
             }
           }
         }
       }
-      return null;
+      return best;
     }
 
     renderLimbo(limboWorld, limboLanding, dialogue, now) {
@@ -1112,112 +1136,104 @@
       }
 
       const objects = [];
+      const tilesToDraw = [];
 
-      // 1. Draw explored & visible Limbo biome tiles + REFCUBE back walls + pillars
-      for (let sum = (baseR + baseC - drawRadius * 2); sum <= (baseR + baseC + drawRadius * 2); sum++) {
-        for (let wr = baseR - drawRadius; wr <= baseR + drawRadius; wr++) {
-          const wc = sum - wr;
-          if (wc < baseC - drawRadius || wc > baseC + drawRadius) continue;
-
+      // 1. Gather explored & visible Limbo biome tiles (walls removed) sorted by rotated camera depth
+      for (let wr = baseR - drawRadius; wr <= baseR + drawRadius; wr++) {
+        for (let wc = baseC - drawRadius; wc <= baseC + drawRadius; wc++) {
           const key = `${wr},${wc}`;
           const dist = Math.hypot(wr - curR, wc - curC);
           const inVision = dist <= visionRadius;
           const isExplored = limboWorld.explored.has(key);
 
-          // Hide unexplored tiles outside active vision (classic roguelike fog of war)
           if (!inVision && !isExplored) continue;
 
           const type = limboWorld.getTile(wr, wc);
           const isFloor = limboWorld.isFloor(wr, wc);
+          if (!isFloor && type !== 'limboWater') continue;
 
-          if (!isFloor && type !== 'limboWater') {
-            // Draw REFCUBE-generated textured wall on back edges of rooms/corridors
-            const backsFloor = limboWorld.isFloor(wr + 1, wc) || limboWorld.isFloor(wr, wc + 1);
-            if (backsFloor && this.images.wallBlock) {
-              const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, camDropShift);
-              if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH + 16) {
-                objects.push({
-                  kind: 'wall',
-                  depth: wr + wc - 0.1,
-                  x: pos.x,
-                  y: pos.y,
-                  dist,
-                  inVision,
-                });
-              }
-            }
-            continue;
-          }
+          tilesToDraw.push({
+            wr,
+            wc,
+            key,
+            dist,
+            inVision,
+            type,
+            depth: this.worldDepth(wr, wc, limboWorld.camR, limboWorld.camC),
+          });
+        }
+      }
+      tilesToDraw.sort((a, b) => a.depth - b.depth);
 
-          const wave =
-            type === 'limboWater'
-              ? Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85)
-              : 0;
-          const zOff = (type === 'limboWater' ? 2 + wave : type === 'limboBank' ? 1 : 0) + camDropShift;
-          const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
+      for (const t of tilesToDraw) {
+        const { wr, wc, key, dist, inVision, type } = t;
+        const wave =
+          type === 'limboWater'
+            ? Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85)
+            : 0;
+        const zOff = (type === 'limboWater' ? 2 + wave : type === 'limboBank' ? 1 : 0) + camDropShift;
+        const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
 
-          if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
-            continue;
-          }
+        if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
+          continue;
+        }
 
-          const isHover =
-            landed &&
-            inVision &&
-            !dialogue.active &&
-            this.hoverWorldTile &&
-            this.hoverWorldTile.r === wr &&
-            this.hoverWorldTile.c === wc;
-          const isSelectedTile =
-            inCombat && selectedPos && selectedPos.r === wr && selectedPos.c === wc;
-          const combatMove = inCombat ? moveMap.get(key) : null;
-          const isThreat = inCombat && inVision && threatSet.has(key);
-          const isStairs =
-            limboWorld.stairs && wr === limboWorld.stairs.r && wc === limboWorld.stairs.c;
-          const npcHere = inVision ? limboWorld.getNpcAt(wr, wc) : null;
+        const isHover =
+          landed &&
+          inVision &&
+          !dialogue.active &&
+          this.hoverWorldTile &&
+          this.hoverWorldTile.r === wr &&
+          this.hoverWorldTile.c === wc;
+        const isSelectedTile =
+          inCombat && selectedPos && selectedPos.r === wr && selectedPos.c === wc;
+        const combatMove = inCombat ? moveMap.get(key) : null;
+        const isThreat = inCombat && inVision && threatSet.has(key);
+        const isStairs =
+          limboWorld.stairs && wr === limboWorld.stairs.r && wc === limboWorld.stairs.c;
+        const npcHere = inVision ? limboWorld.getNpcAt(wr, wc) : null;
 
-          let tint = null;
-          if (!inVision) {
-            // Explored fog-of-war memory
-            tint = isStairs ? 'rgba(180, 210, 255, 0.25)' : 'rgba(0, 0, 0, 0.78)';
-          } else if (isSelectedTile) {
-            tint = 'rgba(56, 189, 248, 0.55)';
-          } else if (isStairs) {
-            const glow = 0.42 + 0.18 * Math.sin(now * 0.005);
-            tint = `rgba(210, 235, 255, ${glow.toFixed(2)})`;
-          } else if (combatMove) {
-            if (combatMove.isCapture) {
-              tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
-            } else if (isThreat) {
-              tint = isHover ? 'rgba(251, 146, 60, 0.62)' : 'rgba(180, 83, 9, 0.42)';
-            } else {
-              tint = isHover ? 'rgba(125, 211, 252, 0.62)' : 'rgba(56, 189, 248, 0.34)';
-            }
+        let tint = null;
+        if (!inVision) {
+          tint = isStairs ? 'rgba(180, 210, 255, 0.25)' : 'rgba(0, 0, 0, 0.78)';
+        } else if (isSelectedTile) {
+          tint = 'rgba(56, 189, 248, 0.55)';
+        } else if (isStairs) {
+          const glow = 0.42 + 0.18 * Math.sin(now * 0.005);
+          tint = `rgba(210, 235, 255, ${glow.toFixed(2)})`;
+        } else if (combatMove) {
+          if (combatMove.isCapture) {
+            tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
           } else if (isThreat) {
-            tint = 'rgba(220, 38, 38, 0.26)';
-          } else if (isHover && npcHere) {
-            tint = 'rgba(250, 204, 21, 0.34)';
-          } else if (
-            isHover &&
-            !inCombat &&
-            limboWorld.isAdjacentOrthogonal(wr, wc) &&
-            limboWorld.isWalkable(wr, wc)
-          ) {
-            tint = 'rgba(255, 255, 255, 0.32)';
-          } else if (dist > visionRadius - 0.65) {
-            tint = 'rgba(0, 0, 0, 0.72)';
-          } else if (dist > visionRadius - 1.5) {
-            tint = 'rgba(0, 0, 0, 0.48)';
-          } else if (dist > visionRadius - 2.4) {
-            tint = 'rgba(0, 0, 0, 0.24)';
-          } else if (((wr + wc) & 1) !== 0) {
-            tint = 'rgba(0, 0, 0, 0.10)';
+            tint = isHover ? 'rgba(251, 146, 60, 0.62)' : 'rgba(180, 83, 9, 0.42)';
+          } else {
+            tint = isHover ? 'rgba(125, 211, 252, 0.62)' : 'rgba(56, 189, 248, 0.34)';
           }
+        } else if (isThreat) {
+          tint = 'rgba(220, 38, 38, 0.26)';
+        } else if (isHover && npcHere) {
+          tint = 'rgba(250, 204, 21, 0.34)';
+        } else if (
+          isHover &&
+          !inCombat &&
+          limboWorld.isAdjacentOrthogonal(wr, wc) &&
+          limboWorld.isWalkable(wr, wc)
+        ) {
+          tint = 'rgba(255, 255, 255, 0.32)';
+        } else if (dist > visionRadius - 0.65) {
+          tint = 'rgba(0, 0, 0, 0.72)';
+        } else if (dist > visionRadius - 1.5) {
+          tint = 'rgba(0, 0, 0, 0.48)';
+        } else if (dist > visionRadius - 2.4) {
+          tint = 'rgba(0, 0, 0, 0.24)';
+        } else if (((wr + wc) & 1) !== 0) {
+          tint = 'rgba(0, 0, 0, 0.10)';
+        }
 
-          this._drawTintedTile(type, pos.x, pos.y, tint);
+        this._drawTintedTile(type, pos.x, pos.y, tint);
 
-          if (limboWorld.hasPillar(wr, wc)) {
-            objects.push({ kind: 'pillar', depth: wr + wc, x: pos.x, y: pos.y, inVision });
-          }
+        if (limboWorld.hasPillar(wr, wc)) {
+          objects.push({ kind: 'pillar', depth: t.depth, x: pos.x, y: pos.y, inVision });
         }
       }
 
@@ -1225,7 +1241,7 @@
       const pawnTile = limboWorld.getTile(Math.round(curR), Math.round(curC));
       const pawnZ = (pawnTile === 'limboBank' ? 1 : 0) + camDropShift;
       const pawnPos = this.worldToNative(curR, curC, limboWorld.camR, limboWorld.camC, pawnZ);
-      objects.push({ kind: 'pawn', depth: curR + curC });
+      objects.push({ kind: 'pawn', depth: this.worldDepth(curR, curC, limboWorld.camR, limboWorld.camC) });
 
       const virgilState = limboWorld.updateVirgil(now);
       let virgilScreen = null;
@@ -1235,7 +1251,10 @@
           const vTile = limboWorld.getTile(Math.round(virgilState.r), Math.round(virgilState.c));
           const vZ = (vTile === 'limboBank' ? 1 : 0) + camDropShift;
           virgilScreen = this.worldToNative(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC, vZ);
-          objects.push({ kind: 'virgil', depth: virgilState.r + virgilState.c });
+          objects.push({
+            kind: 'virgil',
+            depth: this.worldDepth(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC),
+          });
         }
       }
 
@@ -1245,7 +1264,13 @@
           const nTile = limboWorld.getTile(npc.r, npc.c);
           const nZ = (nTile === 'limboBank' ? 1 : 0) + camDropShift;
           const nPos = this.worldToNative(npc.r, npc.c, limboWorld.camR, limboWorld.camC, nZ);
-          objects.push({ kind: 'npc', depth: npc.r + npc.c, npc, x: nPos.x, y: nPos.y });
+          objects.push({
+            kind: 'npc',
+            depth: this.worldDepth(npc.r, npc.c, limboWorld.camR, limboWorld.camC),
+            npc,
+            x: nPos.x,
+            y: nPos.y,
+          });
         }
 
         for (const enemy of limboWorld.enemies) {
@@ -1257,7 +1282,7 @@
           const ePos = this.worldToNative(eState.r, eState.c, limboWorld.camR, limboWorld.camC, eZ);
           objects.push({
             kind: 'enemy',
-            depth: eState.r + eState.c,
+            depth: this.worldDepth(eState.r, eState.c, limboWorld.camR, limboWorld.camC),
             enemy,
             x: ePos.x,
             y: ePos.y,
@@ -1269,25 +1294,10 @@
       objects.sort((a, b) => a.depth - b.depth);
 
       // 3. Draw depth-sorted objects
-      const wallImg = this.images.wallBlock;
       const pillarImg = this.images.pillar;
 
       for (const obj of objects) {
-        if (obj.kind === 'wall' && wallImg) {
-          const wallAlpha = !obj.inVision
-            ? 0.22
-            : obj.dist > visionRadius - 0.65
-            ? 0.28
-            : obj.dist > visionRadius - 1.5
-            ? 0.52
-            : obj.dist > visionRadius - 2.4
-            ? 0.78
-            : 1.0;
-          bctx.save();
-          bctx.globalAlpha = wallAlpha;
-          bctx.drawImage(wallImg, obj.x, obj.y - 4);
-          bctx.restore();
-        } else if (obj.kind === 'pillar' && pillarImg) {
+        if (obj.kind === 'pillar' && pillarImg) {
           bctx.save();
           bctx.globalAlpha = obj.inVision ? 1.0 : 0.25;
           bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, obj.x, obj.y - 22, 16, 32);
@@ -1364,82 +1374,74 @@
       const baseC = Math.round(world.camC);
       const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
 
-      // 1. Draw open-world terrain tiles in Painter's Order and gather visible trees & stones
+      // 1. Gather & sort open-world terrain tiles by rotated camera depth
       const objects = [];
+      const worldTiles = [];
 
-      for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
-        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
-          const wc = sum - wr;
-          if (wc < baseC - radius || wc > baseC + radius) continue;
+      for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+        for (let wc = baseC - radius; wc <= baseC + radius; wc++) {
+          worldTiles.push({
+            wr,
+            wc,
+            depth: this.worldDepth(wr, wc, world.camR, world.camC),
+          });
+        }
+      }
+      worldTiles.sort((a, b) => a.depth - b.depth);
 
-          const type = world.getTile(wr, wc);
-          const wave = type === 'water' ? Math.round(Math.sin(now * 0.0028 + wr * 0.75 + wc * 0.55) * 0.85) : 0;
-          const zOff = type === 'water' ? 2 + wave : type === 'sand' ? 1 : 0;
-          const pos = this.worldToNative(wr, wc, world.camR, world.camC, zOff);
+      for (const wt of worldTiles) {
+        const { wr, wc, depth } = wt;
+        const type = world.getTile(wr, wc);
+        const wave = type === 'water' ? Math.round(Math.sin(now * 0.0028 + wr * 0.75 + wc * 0.55) * 0.85) : 0;
+        const zOff = type === 'water' ? 2 + wave : type === 'sand' ? 1 : 0;
+        const pos = this.worldToNative(wr, wc, world.camR, world.camC, zOff);
 
-          // Render terrain tile if inside viewport
-          if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH) {
-            const trailType = world.gate ? world.trailTiles.get(`${wr},${wc}`) : null;
-            if (trailType === 'white' || trailType === 'black') {
-              world.gateTrailSeen = true;
-            }
-
-            let tint = null;
-            if (
-              landingState.landed &&
-              !dialogue.active &&
-              this.hoverWorldTile &&
-              this.hoverWorldTile.r === wr &&
-              this.hoverWorldTile.c === wc &&
-              world.isAdjacentOrthogonal(wr, wc) &&
-              world.isWalkable(wr, wc)
-            ) {
-              tint = 'rgba(255, 255, 255, 0.35)';
-            } else if (((wr + wc) & 1) !== 0 && type !== 'white' && type !== 'black') {
-              // Subtle checkerboard darkening echoing the chessboard grid
-              tint = 'rgba(0, 0, 0, 0.09)';
-            }
-
-            this._drawTintedTile(type, pos.x, pos.y, tint);
+        // Render terrain tile if inside viewport
+        if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH) {
+          const trailType = world.gate ? world.trailTiles.get(`${wr},${wc}`) : null;
+          if (trailType === 'white' || trailType === 'black') {
+            world.gateTrailSeen = true;
           }
 
-          // Collect gate, trees, and stones
-          if (world.gate && wr === world.gate.r && wc === world.gate.c) {
-            const gateX = pos.x - 8;
-            const gateY = pos.y - 19;
-            if (gateX >= -32 && gateX <= this.bufW && gateY >= -32 && gateY <= this.bufH + 20) {
-              if (gateX >= -4 && gateX <= this.bufW - 28 && gateY >= -4 && gateY <= this.bufH - 28) {
-                world.gateSeen = true;
-              }
-              objects.push({
-                kind: 'gate',
-                depth: wr + wc,
-                x: gateX,
-                y: gateY,
-              });
+          let tint = null;
+          if (
+            landingState.landed &&
+            !dialogue.active &&
+            this.hoverWorldTile &&
+            this.hoverWorldTile.r === wr &&
+            this.hoverWorldTile.c === wc &&
+            world.isAdjacentOrthogonal(wr, wc) &&
+            world.isWalkable(wr, wc)
+          ) {
+            tint = 'rgba(255, 255, 255, 0.35)';
+          } else if (((wr + wc) & 1) !== 0 && type !== 'white' && type !== 'black') {
+            tint = 'rgba(0, 0, 0, 0.09)';
+          }
+
+          this._drawTintedTile(type, pos.x, pos.y, tint);
+        }
+
+        // Collect gate, trees, and stones
+        if (world.gate && wr === world.gate.r && wc === world.gate.c) {
+          const gateX = pos.x - 8;
+          const gateY = pos.y - 19;
+          if (gateX >= -32 && gateX <= this.bufW && gateY >= -32 && gateY <= this.bufH + 20) {
+            if (gateX >= -4 && gateX <= this.bufW - 28 && gateY >= -4 && gateY <= this.bufH - 28) {
+              world.gateSeen = true;
             }
-          } else if (world.hasTree(wr, wc)) {
-            const treeX = pos.x - 8;
-            const treeY = pos.y - 19;
-            if (treeX >= -32 && treeX <= this.bufW && treeY >= -32 && treeY <= this.bufH + 20) {
-              objects.push({
-                kind: 'tree',
-                depth: wr + wc,
-                x: treeX,
-                y: treeY,
-              });
-            }
-          } else if (world.hasStone(wr, wc)) {
-            const stoneX = pos.x;
-            const stoneY = pos.y - 3;
-            if (stoneX >= -16 && stoneX <= this.bufW && stoneY >= -16 && stoneY <= this.bufH + 16) {
-              objects.push({
-                kind: 'stone',
-                depth: wr + wc,
-                x: stoneX,
-                y: stoneY,
-              });
-            }
+            objects.push({ kind: 'gate', depth, x: gateX, y: gateY });
+          }
+        } else if (world.hasTree(wr, wc)) {
+          const treeX = pos.x - 8;
+          const treeY = pos.y - 19;
+          if (treeX >= -32 && treeX <= this.bufW && treeY >= -32 && treeY <= this.bufH + 20) {
+            objects.push({ kind: 'tree', depth, x: treeX, y: treeY });
+          }
+        } else if (world.hasStone(wr, wc)) {
+          const stoneX = pos.x;
+          const stoneY = pos.y - 3;
+          if (stoneX >= -16 && stoneX <= this.bufW && stoneY >= -16 && stoneY <= this.bufH + 16) {
+            objects.push({ kind: 'stone', depth, x: stoneX, y: stoneY });
           }
         }
       }
@@ -1450,7 +1452,7 @@
       const pawnPos = this.worldToNative(curR, curC, world.camR, world.camC, pawnZ);
       const totalHeight = landingState.landed ? hop : landingState.fallHeight;
       const spinAngle = landingState.landed ? 0 : landingState.spinAngle;
-      const pawnDepth = curR + curC;
+      const pawnDepth = this.worldDepth(curR, curC, world.camR, world.camC);
 
       const pawnSp = PIECE_SPRITES.p;
       const pawnLeft = Math.round(pawnPos.x + 8 - pawnSp.cx);
@@ -1477,7 +1479,7 @@
         ) {
           objects.push({
             kind: 'virgil',
-            depth: virgilState.r + virgilState.c,
+            depth: this.worldDepth(virgilState.r, virgilState.c, world.camR, world.camC),
           });
         }
       }

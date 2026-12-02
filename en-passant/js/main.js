@@ -1264,15 +1264,16 @@
         }
       }
 
-      // 4 orthogonal directions only (no diagonals)
-      let dr = 0, dc = 0;
-      if (k === 'w' || k === 'arrowup') { dr = -1; }
-      else if (k === 's' || k === 'arrowdown') { dr = 1; }
-      else if (k === 'a' || k === 'arrowleft') { dc = -1; }
-      else if (k === 'd' || k === 'arrowright') { dc = 1; }
+      // 4 orthogonal directions only (no diagonals), rotated to match current camera direction
+      let sdr = 0, sdc = 0;
+      if (k === 'w' || k === 'arrowup') { sdr = -1; }
+      else if (k === 's' || k === 'arrowdown') { sdr = 1; }
+      else if (k === 'a' || k === 'arrowleft') { sdc = -1; }
+      else if (k === 'd' || k === 'arrowright') { sdc = 1; }
 
-      if (dr !== 0 || dc !== 0) {
+      if (sdr !== 0 || sdc !== 0) {
         e.preventDefault();
+        const { dr, dc } = renderer.screenDirToWorld(sdr, sdc);
         if (phase === 'world') {
           if (world.tryStep(dr, dc)) {
             soundFX.step();
@@ -1305,10 +1306,20 @@
       }
     }
 
+    // Camera rotation works in chess, forest, dungeon, and Limbo (R = +90deg, Shift+R = -90deg, F = 180deg)
+    if (phase === 'chess' || phase === 'world' || phase === 'dungeon' || phase === 'limbo') {
+      if (k === 'r') {
+        renderer.rotateCamera(e.shiftKey ? -1 : 1);
+        return;
+      }
+      if (k === 'f') {
+        renderer.rotateCamera(2);
+        return;
+      }
+    }
+
     if (phase === 'chess') {
       if (k === 'z') undoLastMove();
-      else if (k === 'r') renderer.rotation = (renderer.rotation + 1) % 4;
-      else if (k === 'f') renderer.rotation = (renderer.rotation + 2) % 4;
       else if (k === 'p') {
         mode = mode === 'ai' ? 'pvp' : 'ai';
         resetToChess();
@@ -1457,6 +1468,10 @@
 
     requestAnimationFrame(loop);
   }
+
+  // Expose camera direction helpers on window.Skak
+  Skak.setCameraDirection = dir => renderer.setCameraDirection(dir);
+  Skak.rotateCamera = (delta = 1) => renderer.rotateCamera(delta);
 
   renderer
     .loadAssets()
