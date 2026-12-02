@@ -53,6 +53,8 @@
     stone: 'assets/stone.png',
     gate: 'assets/Gates of Hell.png',
     dungeonFloor: 'assets/dungeon Floor.png',
+    refCube: 'assets/REFCUBE.png',
+    pillar: 'assets/pilar.png',
     rain: 'assets/Particles/Rain.png',
     piecesWhite: 'assets/Pieces/Pieces_white.png',
     piecesBlack: 'assets/Pieces/Pieces_black.png',
@@ -117,8 +119,132 @@
             })
         )
       );
+      this._buildDerivedAssets();
       this.loaded = true;
       this.resize();
+    }
+
+    // Build Limbo tinted terrain tiles + 3D textured wall block from REFCUBE.png & dungeon Floor.png
+    _buildDerivedAssets() {
+      const makeTintedTexture = (srcImg, targetR, targetG, targetB, mix, desat = 0.65) => {
+        const c = document.createElement('canvas');
+        c.width = srcImg.width;
+        c.height = srcImg.height;
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(srcImg, 0, 0);
+        const imgData = ctx.getImageData(0, 0, c.width, c.height);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] === 0) continue;
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const r = d[i] * (1 - desat) + lum * desat;
+          const g = d[i + 1] * (1 - desat) + lum * desat;
+          const b = d[i + 2] * (1 - desat) + lum * desat;
+          d[i] = Math.round(r * (1 - mix) + targetR * mix);
+          d[i + 1] = Math.round(g * (1 - mix) + targetG * mix);
+          d[i + 2] = Math.round(b * (1 - mix) + targetB * mix);
+        }
+        ctx.putImageData(imgData, 0, 0);
+        return c;
+      };
+
+      // Tinted Limbo terrain variants from existing textures
+      this.images.limboWater = makeTintedTexture(this.images.water, 22, 42, 40, 0.62, 0.72);
+      this.images.limboBank = makeTintedTexture(this.images.sand, 44, 42, 50, 0.64, 0.78);
+      this.images.limboGrass = makeTintedTexture(this.images.grass, 74, 102, 98, 0.52, 0.68);
+
+      // Generate 16x16 textured isometric wall block from REFCUBE.png (top=blue, left=red, right=yellow)
+      const ref = this.images.refCube;
+      const tex = this.images.dungeonFloor;
+      if (ref && tex) {
+        const refC = document.createElement('canvas');
+        refC.width = ref.width;
+        refC.height = ref.height;
+        const rctx = refC.getContext('2d');
+        rctx.drawImage(ref, 0, 0);
+        const refData = rctx.getImageData(0, 0, ref.width, ref.height).data;
+
+        const texC = document.createElement('canvas');
+        texC.width = tex.width;
+        texC.height = tex.height;
+        const tctx = texC.getContext('2d');
+        tctx.drawImage(tex, 0, 0);
+        const texData = tctx.getImageData(0, 0, tex.width, tex.height).data;
+
+        // Collect interior top-face stone pixels from dungeon Floor.png for clean side sampling
+        const sampleStone = (u, v) => {
+          const sx = ((u % 16) + 16) % 16;
+          // Clamp v into the stone diamond band (y = 5..11) and fall back to center if transparent
+          const sy = 5 + (((v % 7) + 7) % 7);
+          let idx = (sy * 16 + sx) * 4;
+          if (texData[idx + 3] === 0) {
+            const cx = 4 + (sx % 8);
+            const cy = 6 + (sy % 5);
+            idx = (cy * 16 + cx) * 4;
+          }
+          return [texData[idx], texData[idx + 1], texData[idx + 2], texData[idx + 3]];
+        };
+
+        const wallC = document.createElement('canvas');
+        wallC.width = TILE_W;
+        wallC.height = TILE_H;
+        const wctx = wallC.getContext('2d');
+        const out = wctx.createImageData(TILE_W, TILE_H);
+        const od = out.data;
+
+        const stepX = Math.max(1, Math.floor(ref.width / TILE_W));
+        const stepY = Math.max(1, Math.floor(ref.height / TILE_H));
+
+        for (let y = 0; y < TILE_H; y++) {
+          for (let x = 0; x < TILE_W; x++) {
+            const rx = Math.min(ref.width - 1, x * stepX);
+            const ry = Math.min(ref.height - 1, y * stepY);
+            const ri = (ry * ref.width + rx) * 4;
+            const r = refData[ri];
+            const g = refData[ri + 1];
+            const b = refData[ri + 2];
+            const a = refData[ri + 3];
+            if (a === 0) continue;
+
+            const oi = (y * TILE_W + x) * 4;
+            let sr = 80, sg = 80, sb = 80, shade = 1.0;
+
+            if (b > 150 && r < 100) {
+              // Top face (Blue): map dungeon Floor.png directly from y + 4
+              const ty = Math.min(15, y + 4);
+              const ti = (ty * 16 + x) * 4;
+              if (texData[ti + 3] > 0) {
+                sr = texData[ti];
+                sg = texData[ti + 1];
+                sb = texData[ti + 2];
+              } else {
+                [sr, sg, sb] = sampleStone(x, y);
+              }
+              shade = 1.04;
+            } else if (r > 150 && g < 100) {
+              // Left face (Red): apply stone texture sheared along left isometric plane
+              [sr, sg, sb] = sampleStone(x + 2, y - Math.floor(x / 2));
+              shade = 0.78;
+            } else if (r > 150 && g > 150 && b < 100) {
+              // Right face (Yellow): apply stone texture sheared along right isometric plane
+              [sr, sg, sb] = sampleStone(x + 6, y - Math.floor((15 - x) / 2));
+              shade = 0.56;
+            } else {
+              [sr, sg, sb] = sampleStone(x, y);
+              shade = 0.7;
+            }
+
+            od[oi] = Math.min(255, Math.round(sr * shade));
+            od[oi + 1] = Math.min(255, Math.round(sg * shade));
+            od[oi + 2] = Math.min(255, Math.round(sb * shade));
+            od[oi + 3] = 255;
+          }
+        }
+
+        wctx.putImageData(out, 0, 0);
+        this.images.wallBlock = wallC;
+      }
     }
 
     boardToVisual(r, c) {
@@ -750,17 +876,34 @@
       }
 
       // 1. Draw only dungeon floor tiles within 5 tiles of the player (cached discrete shadow bands)
+      //    and gather REFCUBE-generated back walls rimming the rooms/corridors
+      const dungeonActors = [{ kind: 'pawn', depth: curR + curC }];
+
       for (let sum = (baseR + baseC - visionRadius * 2); sum <= (baseR + baseC + visionRadius * 2); sum++) {
         for (let wr = baseR - visionRadius; wr <= baseR + visionRadius; wr++) {
           const wc = sum - wr;
           if (wc < baseC - visionRadius || wc > baseC + visionRadius) continue;
-          if (!dungeonWorld.isFloor(wr, wc)) continue;
 
           const dist = Math.hypot(wr - curR, wc - curC);
           if (dist > visionRadius) continue;
 
           const pos = this.worldToNative(wr, wc, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
           if (pos.x < -TILE_W || pos.x > this.bufW || pos.y < -TILE_H || pos.y > this.bufH) {
+            continue;
+          }
+
+          if (!dungeonWorld.isFloor(wr, wc)) {
+            // Draw generated textured wall on back edges of rooms/corridors (never occluding from front)
+            const backsFloor = dungeonWorld.isFloor(wr + 1, wc) || dungeonWorld.isFloor(wr, wc + 1);
+            if (backsFloor && this.images.wallBlock) {
+              dungeonActors.push({
+                kind: 'wall',
+                depth: wr + wc - 0.1,
+                x: pos.x,
+                y: pos.y,
+                dist,
+              });
+            }
             continue;
           }
 
@@ -775,10 +918,18 @@
             inCombat && selectedPos && selectedPos.r === wr && selectedPos.c === wc;
           const combatMove = inCombat ? moveMap.get(key) : null;
           const isThreat = inCombat && rookThreatSet.has(key);
+          const isLimboPortal =
+            dungeonWorld.rook &&
+            !dungeonWorld.rook.alive &&
+            wr === dungeonWorld.rook.homeR &&
+            wc === dungeonWorld.rook.homeC;
 
           let tint = null;
           if (isSelectedTile) {
             tint = 'rgba(56, 189, 248, 0.55)';
+          } else if (isLimboPortal) {
+            const glow = 0.42 + 0.18 * Math.sin(now * 0.005);
+            tint = `rgba(210, 235, 255, ${glow.toFixed(2)})`;
           } else if (combatMove) {
             if (combatMove.isCapture) {
               tint = isHover ? 'rgba(252, 165, 165, 0.78)' : 'rgba(239, 68, 68, 0.58)';
@@ -810,11 +961,10 @@
         }
       }
 
-      // 2. Draw depth-sorted pixel shadows + white pawn + Virgil + Black Rook (within 5-tile vision)
+      // 2. Draw depth-sorted walls, pixel shadows, white pawn, Virgil, and Black Rook
       const pawnPos = this.worldToNative(curR, curC, dungeonWorld.camR, dungeonWorld.camC, camDropShift);
       const virgilPos = dungeonWorld.updateVirgil(now);
       const rookPos = dungeonWorld.updateRook(now);
-      const dungeonActors = [{ kind: 'pawn', depth: curR + curC }];
       if (virgilPos && landed) {
         const vDist = Math.hypot(virgilPos.r - curR, virgilPos.c - curC);
         if (vDist <= visionRadius) {
@@ -830,7 +980,14 @@
       dungeonActors.sort((a, b) => a.depth - b.depth);
 
       for (const actor of dungeonActors) {
-        if (actor.kind === 'pawn') {
+        if (actor.kind === 'wall') {
+          const wallAlpha =
+            actor.dist > 4.35 ? 0.22 : actor.dist > 3.55 ? 0.44 : actor.dist > 2.65 ? 0.72 : 1.0;
+          bctx.save();
+          bctx.globalAlpha = wallAlpha;
+          bctx.drawImage(this.images.wallBlock, actor.x, actor.y - 4);
+          bctx.restore();
+        } else if (actor.kind === 'pawn') {
           if (pawnPos.y >= -TILE_H && pawnPos.y <= this.bufH + TILE_H) {
             this._drawPixelShadow(pawnPos.x, pawnPos.y, totalHeight);
           }
@@ -879,6 +1036,191 @@
       }
 
       this._blitToDisplay(shakeX, shakeY, 0, 0);
+    }
+
+    hitTestLimbo(clientX, clientY, limboWorld) {
+      const rect = this.canvas.getBoundingClientRect();
+      const nx = Math.floor((clientX - rect.left - this.offsetX) / this.scale);
+      const ny = Math.floor((clientY - rect.top - this.offsetY) / this.scale);
+
+      const baseR = Math.round(limboWorld.camR);
+      const baseC = Math.round(limboWorld.camC);
+      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
+
+      for (let sum = (baseR + baseC + radius * 2); sum >= (baseR + baseC - radius * 2); sum--) {
+        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+          const wc = sum - wr;
+          if (wc < baseC - radius || wc > baseC + radius) continue;
+          const type = limboWorld.getTile(wr, wc);
+          const zOff = type === 'limboWater' ? 2 : type === 'limboBank' ? 1 : 0;
+          const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
+          const lx = nx - pos.x;
+          const ly = ny - pos.y;
+          if (lx >= 0 && lx < TILE_W && ly >= 0 && ly < TILE_H) {
+            if (TILE_HITMASK[ly][lx] === 1) {
+              return { r: wr, c: wc };
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    renderLimbo(limboWorld, dialogue, now) {
+      if (!this.loaded) return;
+
+      const { curR, curC, hop } = limboWorld.update(now);
+
+      const bctx = this.bctx;
+      bctx.fillStyle = '#090c14';
+      bctx.fillRect(0, 0, this.bufW, this.bufH);
+      bctx.imageSmoothingEnabled = false;
+
+      const baseR = Math.round(limboWorld.camR);
+      const baseC = Math.round(limboWorld.camC);
+      const radius = Math.ceil(Math.max(this.bufW / (2 * STEP_X), this.bufH / (2 * STEP_Y))) + 3;
+
+      const objects = [];
+
+      // 1. Draw Limbo terrain (Murky River Acheron, Dark Ashy Bank, Pale Misty Grass, Noble Castle floor)
+      for (let sum = (baseR + baseC - radius * 2); sum <= (baseR + baseC + radius * 2); sum++) {
+        for (let wr = baseR - radius; wr <= baseR + radius; wr++) {
+          const wc = sum - wr;
+          if (wc < baseC - radius || wc > baseC + radius) continue;
+
+          const type = limboWorld.getTile(wr, wc);
+          const wave =
+            type === 'limboWater'
+              ? Math.round(Math.sin(now * 0.0024 + wr * 0.7 + wc * 0.5) * 0.85)
+              : 0;
+          const zOff = type === 'limboWater' ? 2 + wave : type === 'limboBank' ? 1 : 0;
+          const pos = this.worldToNative(wr, wc, limboWorld.camR, limboWorld.camC, zOff);
+
+          if (pos.x >= -TILE_W && pos.x <= this.bufW && pos.y >= -TILE_H && pos.y <= this.bufH) {
+            const isHover =
+              !dialogue.active &&
+              this.hoverWorldTile &&
+              this.hoverWorldTile.r === wr &&
+              this.hoverWorldTile.c === wc;
+            const npcHere = limboWorld.getNpcAt(wr, wc);
+
+            let tint = null;
+            if (isHover && npcHere) {
+              tint = 'rgba(250, 204, 21, 0.32)';
+            } else if (
+              isHover &&
+              limboWorld.isAdjacentOrthogonal(wr, wc) &&
+              limboWorld.isWalkable(wr, wc)
+            ) {
+              tint = 'rgba(255, 255, 255, 0.32)';
+            } else if (((wr + wc) & 1) !== 0) {
+              tint = 'rgba(0, 0, 0, 0.09)';
+            }
+
+            this._drawTintedTile(type, pos.x, pos.y, tint);
+          }
+
+          // Collect Noble Castle walls (generated from REFCUBE.png), pillars, and stones
+          if (limboWorld.hasWall(wr, wc)) {
+            if (pos.x >= -16 && pos.x <= this.bufW && pos.y >= -24 && pos.y <= this.bufH + 24) {
+              objects.push({ kind: 'wall', depth: wr + wc, x: pos.x, y: pos.y });
+            }
+          } else if (limboWorld.hasPillar(wr, wc)) {
+            if (pos.x >= -16 && pos.x <= this.bufW && pos.y >= -36 && pos.y <= this.bufH + 36) {
+              objects.push({ kind: 'pillar', depth: wr + wc, x: pos.x, y: pos.y });
+            }
+          } else if (limboWorld.hasStone(wr, wc)) {
+            if (pos.x >= -16 && pos.x <= this.bufW && pos.y >= -16 && pos.y <= this.bufH + 16) {
+              objects.push({ kind: 'stone', depth: wr + wc, x: pos.x, y: pos.y - 3 });
+            }
+          }
+        }
+      }
+
+      // 2. Collect Pawn, Virgil, and Limbo NPCs
+      const pawnTile = limboWorld.getTile(Math.round(curR), Math.round(curC));
+      const pawnZ = pawnTile === 'limboBank' ? 1 : 0;
+      const pawnPos = this.worldToNative(curR, curC, limboWorld.camR, limboWorld.camC, pawnZ);
+      objects.push({ kind: 'pawn', depth: curR + curC });
+
+      const virgilState = limboWorld.updateVirgil(now);
+      let virgilScreen = null;
+      if (virgilState) {
+        const vTile = limboWorld.getTile(Math.round(virgilState.r), Math.round(virgilState.c));
+        const vZ = vTile === 'limboBank' ? 1 : 0;
+        virgilScreen = this.worldToNative(virgilState.r, virgilState.c, limboWorld.camR, limboWorld.camC, vZ);
+        objects.push({ kind: 'virgil', depth: virgilState.r + virgilState.c });
+      }
+
+      for (const npc of limboWorld.npcs) {
+        const nTile = limboWorld.getTile(npc.r, npc.c);
+        const nZ = nTile === 'limboBank' ? 1 : 0;
+        const nPos = this.worldToNative(npc.r, npc.c, limboWorld.camR, limboWorld.camC, nZ);
+        if (nPos.x >= -24 && nPos.x <= this.bufW + 24 && nPos.y >= -24 && nPos.y <= this.bufH + 24) {
+          objects.push({ kind: 'npc', depth: npc.r + npc.c, npc, x: nPos.x, y: nPos.y });
+        }
+      }
+
+      objects.sort((a, b) => a.depth - b.depth);
+
+      // 3. Draw depth-sorted objects (2-block-tall Noble Castle walls, pillars, stones, NPCs, Virgil, Pawn)
+      const wallImg = this.images.wallBlock;
+      const pillarImg = this.images.pillar;
+      const stoneImg = this.images.stone;
+
+      for (const obj of objects) {
+        if (obj.kind === 'wall' && wallImg) {
+          // Stacked 2-high textured wall block from REFCUBE.png
+          bctx.drawImage(wallImg, obj.x, obj.y - 4);
+          bctx.drawImage(wallImg, obj.x, obj.y - 11);
+        } else if (obj.kind === 'pillar' && pillarImg) {
+          bctx.drawImage(pillarImg, 0, 0, pillarImg.width, pillarImg.height, obj.x, obj.y - 22, 16, 32);
+        } else if (obj.kind === 'stone' && stoneImg) {
+          bctx.drawImage(stoneImg, obj.x, obj.y);
+        } else if (obj.kind === 'pawn') {
+          this._drawPixelShadow(pawnPos.x, pawnPos.y, hop);
+          this._drawPieceSprite({ type: 'p', color: 'w' }, pawnPos.x, pawnPos.y, hop, null, 0);
+        } else if (obj.kind === 'virgil' && virgilScreen) {
+          const vFade = virgilState.fade !== undefined ? virgilState.fade : 1;
+          if (vFade > 0.01) {
+            bctx.save();
+            bctx.globalAlpha = vFade;
+            this._drawPixelShadow(virgilScreen.x, virgilScreen.y, virgilState.lift);
+            bctx.globalAlpha = 0.86 * vFade;
+            this._drawPieceSprite(
+              { type: 'b', color: 'w' },
+              virgilScreen.x,
+              virgilScreen.y,
+              virgilState.lift,
+              'rgba(170, 220, 255, 0.34)',
+              0
+            );
+            bctx.restore();
+          }
+        } else if (obj.kind === 'npc') {
+          const nHover = Math.round((Math.sin(now * 0.0028 + obj.npc.r) + 1) * 0.5);
+          this._drawPixelShadow(obj.x, obj.y, nHover);
+          bctx.save();
+          bctx.globalAlpha = 0.88;
+          this._drawPieceSprite(obj.npc.piece, obj.x, obj.y, nHover, obj.npc.tint, 0);
+          bctx.restore();
+        }
+      }
+
+      // 4. Limbo twilight mist (softens inside the Noble Castle's hemisphere of light)
+      const castleDist = Math.hypot(
+        curR - limboWorld.castleCenter.r,
+        curC - limboWorld.castleCenter.c
+      );
+      const mistAlpha = castleDist <= 5.5 ? 0.1 : 0.26;
+      bctx.fillStyle = `rgba(14, 20, 34, ${mistAlpha})`;
+      bctx.fillRect(0, 0, this.bufW, this.bufH);
+
+      if (dialogue.active) {
+        this._drawPixelDialogueBox(dialogue, now, false);
+      }
+
+      this._blitToDisplay(0, 0, 0, 0);
     }
 
     renderWorld(world, landingState, dialogue, flashAlpha, storm, now, blackAlpha = 0, extraShake = 0) {

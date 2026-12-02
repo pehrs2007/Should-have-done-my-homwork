@@ -2,7 +2,15 @@
 // Chess -> (after 7 moves) Quake & Crumble -> Follow Spinning Hero Pawn -> Flash White ->
 // Pawn Falls & Spins into Open World -> Lands with Pixel Shadow -> Pixel Dialogue -> Explore
 (function (Skak) {
-  const { ChessEngine, chooseAIMove, IsometricRenderer, OpenWorld, DungeonWorld, soundFX } = Skak;
+  const { ChessEngine, chooseAIMove, IsometricRenderer, OpenWorld, DungeonWorld, LimboWorld, soundFX } = Skak;
+
+  // Opening Paradiso Canto I quote before the chess game begins
+  const OPENING_QUOTE_SCRIPT = [
+    {
+      speaker: null,
+      text: 'Glory, from Him who moves all things that are, penetrates the universe and then shines back, reflected more in one part, less elsewhere. For, drawing near to what it most desires, our intellect so sinks into the deep no memory can follow it that far',
+    },
+  ];
 
   // Dante's Inferno post-chess narrative scripts
   const FOREST_INTRO_SCRIPT = [
@@ -14,7 +22,7 @@
 
   const FOREST_FEAR_SCRIPT = [
     {
-      speaker: 'PAWN',
+      speaker: null,
       text: 'Ah, how hard a thing it is to tell what a wild, rough, and stubborn wood this is, which in my thought renews the fear! So bitter is it, death is little more.',
     },
   ];
@@ -76,7 +84,14 @@
   const ROOK_VICTORY_SCRIPT = [
     {
       speaker: 'VIRGIL',
-      text: 'Well struck, pilgrim. Even iron towers crumble before a pawn that keeps its wits. Press onward into the dark.',
+      text: 'Well struck, pilgrim. Even iron towers crumble before a pawn that keeps its wits. Step onto the glowing stone where it fell - the River Acheron and the First Circle await.',
+    },
+  ];
+
+  const LIMBO_ARRIVAL_SCRIPT = [
+    {
+      speaker: 'VIRGIL',
+      text: 'Now we descend into the blind world here below - this is Limbo, the First Circle. Follow the stone way past the misty meadow to the Noble Castle.',
     },
   ];
 
@@ -97,6 +112,7 @@
   const GATE_CHEAT = 'gate';
   const HELL_CHEAT = 'hell';
   const ROOK_CHEAT = 'rook';
+  const LIMBO_CHEAT = 'limbo';
   let cheatBuffer = '';
 
   const engine = new ChessEngine();
@@ -104,9 +120,10 @@
   const renderer = new IsometricRenderer(canvas);
   const world = new OpenWorld(1321);
   const dungeonWorld = new DungeonWorld(1321);
+  const limboWorld = new LimboWorld();
 
-  // Phases: 'chess' | 'collapse' | 'world' | 'gateFade' | 'dungeonIntro' | 'dungeon'
-  let phase = 'chess';
+  // Phases: 'opening' | 'chess' | 'collapse' | 'world' | 'gateFade' | 'dungeonIntro' | 'dungeon' | 'limbo'
+  let phase = 'opening';
   let mode = 'ai';
   const aiColor = 'b';
   const difficulty = 'medium';
@@ -716,6 +733,69 @@
     }
   }
 
+  function enterLimbo(now = performance.now()) {
+    resetStorm();
+    clearSelection();
+    renderer.hoverWorldTile = null;
+    limboWorld.reset();
+    phase = 'limbo';
+    soundFX.promote();
+    openDialogueSequence(LIMBO_ARRIVAL_SCRIPT, now, 220, false);
+  }
+
+  function checkLimboPortal() {
+    if (
+      dungeonWorld.rook &&
+      !dungeonWorld.rook.alive &&
+      dungeonWorld.pawn.r === dungeonWorld.rook.homeR &&
+      dungeonWorld.pawn.c === dungeonWorld.rook.homeC
+    ) {
+      enterLimbo(performance.now());
+      return true;
+    }
+    return false;
+  }
+
+  function handleLimboClick(tile) {
+    if (dialogue.active) {
+      advanceOrCloseDialogue();
+      return;
+    }
+    if (!tile) return;
+
+    // Clicking an NPC within 3 tiles talks to them
+    const npc = limboWorld.getNpcAt(tile.r, tile.c);
+    if (npc) {
+      const dist = Math.hypot(limboWorld.pawn.r - npc.r, limboWorld.pawn.c - npc.c);
+      if (dist <= 3.5) {
+        npc.spoke = true;
+        openDialogueSequence(npc.lines, performance.now(), 90, false);
+      }
+      return;
+    }
+
+    if (limboWorld.isAdjacentOrthogonal(tile.r, tile.c)) {
+      const dr = tile.r - limboWorld.pawn.r;
+      const dc = tile.c - limboWorld.pawn.c;
+      if (limboWorld.tryStep(dr, dc)) {
+        soundFX.step();
+      }
+    }
+  }
+
+  function checkLimboNpcProximity(now) {
+    if (dialogue.active) return;
+    for (const npc of limboWorld.npcs) {
+      if (npc.spoke) continue;
+      const dist = Math.hypot(limboWorld.pawn.r - npc.r, limboWorld.pawn.c - npc.c);
+      if (dist <= 2.1) {
+        npc.spoke = true;
+        openDialogueSequence(npc.lines, now, 120, false);
+        break;
+      }
+    }
+  }
+
   function handleDungeonClick(tile) {
     if (!dungeonLanding.landed) return;
     if (dialogue.active) {
@@ -750,6 +830,7 @@
       const dc = tile.c - dungeonWorld.pawn.c;
       if (dungeonWorld.tryStep(dr, dc)) {
         soundFX.step();
+        checkLimboPortal();
       }
     }
   }
@@ -804,9 +885,22 @@
           tile && world.isAdjacentOrthogonal(tile.r, tile.c) && world.isWalkable(tile.r, tile.c);
         canvas.style.cursor = canStep ? 'pointer' : 'default';
       }
-    } else if (phase === 'dungeonIntro') {
+    } else if (phase === 'opening' || phase === 'dungeonIntro') {
       renderer.hoverWorldTile = null;
       canvas.style.cursor = 'pointer';
+    } else if (phase === 'limbo') {
+      if (dialogue.active) {
+        renderer.hoverWorldTile = null;
+        canvas.style.cursor = 'pointer';
+      } else {
+        const tile = renderer.hitTestLimbo(e.clientX, e.clientY, limboWorld);
+        renderer.hoverWorldTile = tile;
+        const canInteract =
+          tile &&
+          (limboWorld.getNpcAt(tile.r, tile.c) ||
+            (limboWorld.isAdjacentOrthogonal(tile.r, tile.c) && limboWorld.isWalkable(tile.r, tile.c)));
+        canvas.style.cursor = canInteract ? 'pointer' : 'default';
+      }
     } else if (phase === 'dungeon') {
       if (!dungeonLanding.landed) {
         renderer.hoverWorldTile = null;
@@ -853,14 +947,16 @@
 
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
-    if (phase === 'chess') {
+    if (phase === 'opening' || phase === 'dungeonIntro') {
+      advanceOrCloseDialogue();
+    } else if (phase === 'chess') {
       handleChessClick(renderer.hitTestChess(e.clientX, e.clientY));
     } else if (phase === 'world') {
       handleWorldClick(renderer.hitTestWorld(e.clientX, e.clientY, world));
-    } else if (phase === 'dungeonIntro') {
-      advanceOrCloseDialogue();
     } else if (phase === 'dungeon') {
       handleDungeonClick(renderer.hitTestDungeon(e.clientX, e.clientY, dungeonWorld));
+    } else if (phase === 'limbo') {
+      handleLimboClick(renderer.hitTestLimbo(e.clientX, e.clientY, limboWorld));
     }
   });
 
@@ -940,11 +1036,16 @@
         }
         return;
       }
+      if (cheatBuffer.endsWith(LIMBO_CHEAT)) {
+        cheatBuffer = '';
+        enterLimbo(performance.now());
+        return;
+      }
     }
 
     if (phase === 'gateFade') return;
 
-    if (phase === 'dungeonIntro') {
+    if (phase === 'opening' || phase === 'dungeonIntro') {
       if (k === ' ' || k === 'enter') {
         e.preventDefault();
         advanceOrCloseDialogue();
@@ -952,7 +1053,7 @@
       return;
     }
 
-    if (phase === 'world' || phase === 'dungeon') {
+    if (phase === 'world' || phase === 'dungeon' || phase === 'limbo') {
       if (phase === 'world' && !landingState.landed) return;
       if (phase === 'dungeon' && !dungeonLanding.landed) return;
       if (dialogue.active) {
@@ -1008,6 +1109,8 @@
             soundFX.step();
             checkGateEntry();
           }
+        } else if (phase === 'limbo') {
+          if (limboWorld.tryStep(dr, dc)) soundFX.step();
         } else {
           const inCombat =
             dungeonWorld.rook && dungeonWorld.rook.alive && dungeonWorld.rook.inCombat;
@@ -1015,7 +1118,10 @@
             dungeonWorld.selectedUnit = 'pawn';
             executeDungeonCombatMove(dungeonWorld.pawn.r + dr, dungeonWorld.pawn.c + dc);
           } else {
-            if (dungeonWorld.tryStep(dr, dc)) soundFX.step();
+            if (dungeonWorld.tryStep(dr, dc)) {
+              soundFX.step();
+              checkLimboPortal();
+            }
           }
         }
         return;
@@ -1053,7 +1159,10 @@
   }
 
   function loop(now) {
-    if (phase === 'chess') {
+    if (phase === 'opening') {
+      tickDialogue(now);
+      renderer.renderBlackDialogue(dialogue, now);
+    } else if (phase === 'chess') {
       renderer.renderChess(engine, now);
     } else if (phase === 'collapse') {
       const elapsed = (now - collapse.startTime) / 1000;
@@ -1139,6 +1248,10 @@
       tickDialogue(now);
       triggerDungeonCombatCheck(now);
       renderer.renderDungeon(dungeonWorld, dungeonLanding, dialogue, now);
+    } else if (phase === 'limbo') {
+      tickDialogue(now);
+      checkLimboNpcProximity(now);
+      renderer.renderLimbo(limboWorld, dialogue, now);
     }
 
     requestAnimationFrame(loop);
@@ -1148,6 +1261,9 @@
     .loadAssets()
     .then(() => {
       syncRendererHighlights();
+      openDialogueSequence(OPENING_QUOTE_SCRIPT, performance.now(), 160, true, () => {
+        phase = 'chess';
+      });
       requestAnimationFrame(loop);
     })
     .catch(err => console.error(err));
