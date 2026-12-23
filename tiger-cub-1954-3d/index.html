@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>1954 Triumph Tiger Cub (T20) — Interactive 3D Wireframe Diagram</title>
+  <meta name="description" content="Technically accurate interactive 3D hidden-line CAD wireframe diagram of the 1954 Triumph Tiger Cub T20 199cc OHV single-cylinder motorcycle in Swiss grid style." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="sheet">
+    <!-- TOP SWISS GRID MASTHEAD -->
+    <header class="masthead">
+      <div class="cell meta-code">
+        <span class="micro">FIG. 02 — T20 / 1954 · 3D</span>
+        <span class="micro muted">MRS studio</span>
+      </div>
+      <div class="cell title-block">
+        <h1>Triumph Tiger Cub <span class="title-tag">3D CAD</span></h1>
+        <p class="subtitle">Model T20 · 199 cc Unit-Construction OHV Single · Interactive 3D Axonometric &amp; Exploded Assembly</p>
+      </div>
+      <div class="cell meta-scale">
+        <span id="proj-label" class="micro">PROJECTION: ISOMETRIC 3/4 RH</span>
+        <span class="micro muted">WHEELBASE: 49.0 IN (1,255 MM)</span>
+      </div>
+    </header>
+
+    <!-- CONTROL STRIP -->
+    <div class="control-bar" role="toolbar" aria-label="3D Diagram controls">
+      <div class="ctrl-group">
+        <span class="micro label-k">ASSEMBLY</span>
+        <div class="seg" role="group" aria-label="Assembly view">
+          <button id="btn-assembled" class="seg-btn active" type="button">Assembled</button>
+          <button id="btn-exploded" class="seg-btn" type="button">Exploded</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="micro label-k">SECTION</span>
+        <div class="seg" role="group" aria-label="Engine section mode">
+          <button id="btn-cutaway" class="seg-btn active" type="button">Cutaway</button>
+          <button id="btn-exterior" class="seg-btn" type="button">Solid</button>
+          <button id="btn-xray" class="seg-btn" type="button">X-Ray</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="micro label-k">CAMERA</span>
+        <div class="seg" role="group" aria-label="Camera presets">
+          <button id="cam-iso-rh" class="seg-btn active" type="button" title="3/4 Isometric Right-Hand">Iso RH</button>
+          <button id="cam-iso-lh" class="seg-btn" type="button" title="3/4 Isometric Left-Hand">Iso LH</button>
+          <button id="cam-side" class="seg-btn" type="button" title="Orthographic RH Elevation">Side</button>
+          <button id="cam-engine" class="seg-btn" type="button" title="Engine Cutaway Close-Up">Engine</button>
+          <button id="cam-top" class="seg-btn" type="button" title="Top Plan View">Top</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="micro label-k">MOTION</span>
+        <button id="btn-play" class="action-btn active" type="button" aria-pressed="true">Pause</button>
+        <button id="btn-step" class="action-btn" type="button" title="Step crankshaft +15°">+15°</button>
+        <button id="btn-pointers" class="action-btn active" type="button" aria-pressed="true">Pointers</button>
+      </div>
+
+      <div class="ctrl-group rpm-group">
+        <label for="rpm-slider" class="micro label-k">RPM</label>
+        <input id="rpm-slider" type="range" min="0" max="6000" step="50" value="1200" />
+        <output id="rpm-out" class="mono-val" for="rpm-slider">1,200</output>
+      </div>
+
+      <div class="ctrl-group speed-group">
+        <label for="slowmo-slider" class="micro label-k">TIME</label>
+        <input id="slowmo-slider" type="range" min="1" max="100" step="1" value="14" />
+        <output id="slowmo-out" class="mono-val" for="slowmo-slider">0.14×</output>
+      </div>
+    </div>
+
+    <!-- MAIN SWISS WORKSPACE -->
+    <main class="workspace">
+      <!-- LEFT: INTERACTIVE 3D VIEWPORT -->
+      <section class="stage-pane" aria-label="Interactive 3D wireframe viewport">
+        <div class="stage-head">
+          <span class="micro">A — INTERACTIVE 3D HIDDEN-LINE WIREFRAME (DRAG TO ORBIT · SCROLL TO ZOOM · RIGHT-DRAG PAN)</span>
+          <span id="stage-status" class="micro muted">4-STROKE LIVE · CLICK POINTERS OR DRAG 360°</span>
+        </div>
+
+        <div class="viewport-frame" id="viewport-frame">
+          <canvas id="canvas-3d" aria-label="1954 Triumph Tiger Cub T20 3D interactive wireframe"></canvas>
+          <svg id="callout-overlay" class="callout-overlay" aria-label="3D projected component callout pointers"></svg>
+
+          <!-- Floating bottom-left camera readout & projection toggle -->
+          <div class="viewport-hud">
+            <span id="hud-angles" class="micro muted">YAW -34° · PITCH 19° · ZOOM 1.00×</span>
+            <button id="btn-proj" class="hud-btn" type="button" title="Toggle Isometric Orthographic vs Perspective">ORTHO</button>
+            <button id="btn-reset-cam" class="hud-btn" type="button" title="Reset camera view">RESET</button>
+          </div>
+        </div>
+
+        <!-- LIVE 720° FOUR-STROKE PHASE STRIP -->
+        <div class="phase-strip">
+          <div class="phase-head">
+            <span class="micro">B — LIVE 720° CRANKSHAFT CYCLE (1954 STANDARD CAM &amp; 8°→32° BTDC IGNITION)</span>
+            <span id="phase-readout" class="micro strong">INTAKE</span>
+          </div>
+          <svg id="phase-svg" viewBox="0 0 880 74" width="880" height="74" aria-label="Live 720 degree 4-stroke timing bar">
+            <rect x="20" y="18" width="210" height="15" fill="#f7f7f4" stroke="#111111" stroke-width="0.9" />
+            <rect x="230" y="18" width="210" height="15" fill="#efefef" stroke="#111111" stroke-width="0.9" />
+            <rect x="440" y="18" width="210" height="15" fill="#f7f7f4" stroke="#111111" stroke-width="0.9" />
+            <rect x="650" y="18" width="210" height="15" fill="#efefef" stroke="#111111" stroke-width="0.9" />
+            <line x1="20" y1="10" x2="288.3" y2="10" stroke="#111111" stroke-width="2.5" />
+            <line x1="825" y1="10" x2="860" y2="10" stroke="#111111" stroke-width="2.5" />
+            <text x="154" y="7" text-anchor="middle" class="svg-phase-lbl">INLET OPEN (IO 30° BTDC → IC 50° ABDC)</text>
+            <line x1="585.8" y1="41" x2="860" y2="41" stroke="#666666" stroke-width="2.5" />
+            <line x1="20" y1="41" x2="49.2" y2="41" stroke="#666666" stroke-width="2.5" />
+            <text x="723" y="52" text-anchor="middle" class="svg-phase-lbl">EXHAUST OPEN (EO 55° BBDC → EC 25° ATDC)</text>
+            <text x="125" y="29" text-anchor="middle" class="svg-phase-mid">INTAKE</text>
+            <text x="335" y="29" text-anchor="middle" class="svg-phase-mid">COMPRESSION</text>
+            <text x="545" y="29" text-anchor="middle" class="svg-phase-mid">POWER</text>
+            <text x="755" y="29" text-anchor="middle" class="svg-phase-mid">EXHAUST</text>
+            <line id="phase-spark-line" x1="402" y1="13" x2="402" y2="39" stroke="#d92b2b" stroke-width="1.8" />
+            <text id="phase-spark-lbl" x="402" y="52" text-anchor="middle" class="svg-phase-spark">IGN 8° BTDC</text>
+            <line id="phase-cursor" x1="20" y1="5" x2="20" y2="45" stroke="#d92b2b" stroke-width="2" />
+            <line x1="20" y1="57" x2="860" y2="57" stroke="#e4e4de" stroke-width="0.7" />
+            <text x="20" y="69" text-anchor="middle" class="svg-dim-sub">0°</text>
+            <text x="230" y="69" text-anchor="middle" class="svg-dim-sub">180°</text>
+            <text x="440" y="69" text-anchor="middle" class="svg-dim-sub">360° TDC</text>
+            <text x="650" y="69" text-anchor="middle" class="svg-dim-sub">540°</text>
+            <text x="860" y="69" text-anchor="middle" class="svg-dim-sub">720°</text>
+          </svg>
+        </div>
+      </section>
+
+      <!-- RIGHT: SWISS GRID INSPECTOR & INDEX -->
+      <aside class="inspector-pane" aria-label="Technical explanation panel">
+        <div class="telemetry-grid">
+          <div class="tele-cell">
+            <span class="micro muted">CRANK ANGLE</span>
+            <strong id="val-crank" class="tele-num">0.0°</strong>
+          </div>
+          <div class="tele-cell">
+            <span class="micro muted">IGN. TIMING</span>
+            <strong id="val-ign" class="tele-num accent">8° BTDC</strong>
+          </div>
+          <div class="tele-cell">
+            <span class="micro muted">PISTON DROP</span>
+            <strong id="val-drop" class="tele-num">0.0 mm</strong>
+          </div>
+          <div class="tele-cell">
+            <span class="micro muted">POINTS / DWELL</span>
+            <strong id="val-points" class="tele-num">CLOSED</strong>
+          </div>
+        </div>
+
+        <div class="inspector-card">
+          <div class="card-meta">
+            <span id="info-num" class="info-num">01</span>
+            <span id="info-zone" class="micro muted">ENGINE TOP END</span>
+          </div>
+          <h2 id="info-title" class="info-title">Cylinder Head &amp; Overhead Valve Gear</h2>
+          <p id="info-desc" class="info-desc">Click any numbered callout pointer on the 3D motorcycle or choose an assembly below to inspect its 1954 factory specification.</p>
+          <dl id="info-specs" class="spec-list"></dl>
+        </div>
+
+        <div class="index-pane">
+          <div class="index-head">
+            <span class="micro">C — COMPONENT INDEX (1954 T20)</span>
+            <span class="micro muted">12 ASSEMBLIES</span>
+          </div>
+          <ul id="component-index" class="index-list"></ul>
+        </div>
+      </aside>
+    </main>
+
+    <!-- FOOTER SPEC SUMMARY -->
+    <footer class="sheet-footer">
+      <span>1954 TRIUMPH T20 TIGER CUB · 199 CC (12.1 CU IN) · 63 × 64 MM · 7.0:1 · 10 BHP @ 6,000 RPM</span>
+      <span>KEYS: [SPACE] PLAY/PAUSE · [E] EXPLODED · [1–5] CAMERA · [← / →] POINTER · DRAG TO ORBIT</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
