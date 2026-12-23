@@ -320,22 +320,56 @@ h1 {
   transition: color 150ms ease;
 }
 
+.project-card--has-sublink {
+  position: relative;
+}
+
+.project-card-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.project-sublink {
+  position: relative;
+  z-index: 2;
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  transition: color 150ms ease;
+}
+
 /* Bold Swiss Invert-on-Hover */
 .project-card:hover,
-.project-card:focus-visible {
+.project-card:focus-visible,
+.project-card--has-sublink:focus-within {
   background: var(--ink);
   color: var(--paper);
 }
 
 .project-card:hover .project-type,
 .project-card:focus-visible .project-type,
+.project-card--has-sublink:focus-within .project-type,
 .project-card:hover .project-info p,
-.project-card:focus-visible .project-info p {
+.project-card:focus-visible .project-info p,
+.project-card--has-sublink:focus-within .project-info p,
+.project-card:hover .project-sublink,
+.project-card--has-sublink:focus-within .project-sublink {
   color: #b8b8b2;
 }
 
+.project-card .project-sublink:hover,
+.project-card .project-sublink:focus-visible {
+  color: var(--paper);
+}
+
 .project-card:hover .project-arrow,
-.project-card:focus-visible .project-arrow {
+.project-card:focus-visible .project-arrow,
+.project-card--has-sublink:focus-within .project-arrow {
   transform: translate(3px, -3px);
 }
 
