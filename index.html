@@ -35,20 +35,18 @@
           </div>
         </div>
 
-        <div class="hero-panel" aria-hidden="true">
-          <svg class="hero-arcs" viewBox="0 0 320 360" preserveAspectRatio="xMaxYMax slice" role="presentation">
-            <rect width="320" height="360" fill="#0a0a0a" />
-            <path d="M 320 18 A 302 302 0 0 0 18 320" fill="none" stroke="#f4f4f0" stroke-width="34" />
-            <path d="M 320 74 A 246 246 0 0 0 74 320" fill="none" stroke="#8a8a86" stroke-width="18" />
-            <path d="M 320 118 A 202 202 0 0 0 118 320" fill="none" stroke="#f4f4f0" stroke-width="9" />
-            <path d="M 320 156 A 164 164 0 0 0 156 320" fill="none" stroke="#525250" stroke-width="4" />
-            <path d="M 320 192 A 128 128 0 0 0 192 320" fill="none" stroke="#f4f4f0" stroke-width="2" />
-          </svg>
-          <div class="hero-panel-stamp">
-            <span class="stamp-num">*25</span>
-            <span class="stamp-sub">BROWSER<br />ARCHIVE</span>
+        <figure class="bust-figure" title="3D point-cloud projection of Niccolò Machiavelli">
+          <div class="bust-stage">
+            <canvas id="bust-canvas" role="img" aria-label="Slowly rotating 3D point-cloud bust of Niccolò Machiavelli"></canvas>
           </div>
-        </div>
+          <figcaption class="bust-caption">
+            <span class="bust-caption-left">FIG. 01 — MACHIAVELLI</span>
+            <span class="bust-caption-right">
+              <span class="bust-formula">R_y(θ) · (fx/z, fy/z)</span>
+              <span class="bust-readout" id="bust-readout">θ = 000.0° · f = 000</span>
+            </span>
+          </figcaption>
+        </figure>
       </section>
 
       <!-- Projects Band -->
@@ -175,5 +173,7 @@
   </div>
 
   <script defer src="portfolio-copy.js"></script>
+  <script defer src="js/machiavelli-points.js"></script>
+  <script defer src="js/bust-renderer.js"></script>
 </body>
 </html>
